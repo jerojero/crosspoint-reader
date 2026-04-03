@@ -15,13 +15,13 @@
 #include "../settings/DictionarySelectActivity.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "DictionaryHistoryActivity.h"
 #include "DictionaryWordSelectActivity.h"
 #include "EpubReaderChapterSelectionActivity.h"
 #include "EpubReaderFootnotesActivity.h"
 #include "EpubReaderPercentSelectionActivity.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
-#include "LookedUpWordsActivity.h"
 #include "MappedInputManager.h"
 #include "QrDisplayActivity.h"
 #include "ReaderUtils.h"
@@ -104,6 +104,7 @@ void EpubReaderActivity::onExit() {
 
   APP_STATE.readerActivityLoadCount = 0;
   APP_STATE.saveToFile();
+  lookupOrchestrator.reset();
   section.reset();
   epub.reset();
 }
@@ -328,6 +329,13 @@ void EpubReaderActivity::openReaderMenu() {
       });
 }
 
+DictionaryLookupOrchestrator& EpubReaderActivity::ensureOrchestrator() {
+  if (!lookupOrchestrator) {
+    lookupOrchestrator = std::make_unique<DictionaryLookupOrchestrator>(renderer, mappedInput, epub->getCachePath());
+  }
+  return *lookupOrchestrator;
+}
+
 void EpubReaderActivity::openWordSelect() {
   auto pageForLookup = section ? section->loadPageFromSectionFile() : nullptr;
   if (!pageForLookup) {
@@ -356,10 +364,9 @@ void EpubReaderActivity::openWordSelect() {
       }
     }
   }
-  const std::string bookCachePath = epub->getCachePath();
-  startActivityForResult(std::make_unique<DictionaryWordSelectActivity>(renderer, mappedInput, std::move(pageForLookup),
-                                                                        orientedMarginLeft, orientedMarginTop,
-                                                                        bookCachePath, nextPageFirstWord),
+  startActivityForResult(std::make_unique<DictionaryWordSelectActivity>(renderer, mappedInput, ensureOrchestrator(),
+                                                                        std::move(pageForLookup), orientedMarginLeft,
+                                                                        orientedMarginTop, nextPageFirstWord),
                          [this](const ActivityResult&) {
                            ignoreBackUntilRelease = true;
                            requestUpdate();
@@ -492,7 +499,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::LOOKUP_HISTORY: {
-      startActivityForResult(std::make_unique<LookedUpWordsActivity>(renderer, mappedInput, epub->getCachePath()),
+      startActivityForResult(std::make_unique<DictionaryHistoryActivity>(renderer, mappedInput, ensureOrchestrator()),
                              [this](const ActivityResult&) {
                                ignoreBackUntilRelease = true;
                                requestUpdate();

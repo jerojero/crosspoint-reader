@@ -1,45 +1,39 @@
 #pragma once
 #include <Epub/Page.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "../Activity.h"
-#include "util/DictionaryLookupController.h"
+#include "DictionaryOrchestratedActivity.h"
 #include "util/WordSelectNavigator.h"
 
-class DictionaryWordSelectActivity final : public Activity {
+class DictionaryWordSelectActivity final : public DictionaryOrchestratedActivity {
  public:
   explicit DictionaryWordSelectActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                        std::unique_ptr<Page> page, int marginLeft, int marginTop,
-                                        const std::string& cachePath, const std::string& nextPageFirstWord = "")
-      : Activity("DictionaryWordSelect", renderer, mappedInput),
+                                        DictionaryLookupOrchestrator& orchestrator, std::unique_ptr<Page> page,
+                                        int marginLeft, int marginTop, const std::string& nextPageFirstWord = "")
+      : DictionaryOrchestratedActivity("DictionaryWordSelect", renderer, mappedInput, orchestrator),
         page(std::move(page)),
         marginLeft(marginLeft),
         marginTop(marginTop),
-        cachePath(cachePath),
-        nextPageFirstWord(nextPageFirstWord),
-        controller(renderer, mappedInput, *this, cachePath) {}
+        nextPageFirstWord(nextPageFirstWord) {}
 
   void onEnter() override;
-  void onExit() override;
-  void loop() override;
-  void render(RenderLock&&) override;
 
  private:
   std::unique_ptr<Page> page;
   int marginLeft;
   int marginTop;
-  std::string cachePath;
   std::string nextPageFirstWord;
 
   WordSelectNavigator navigator;
-  DictionaryLookupController controller;
 
-  bool skipLoopDelay() override { return controller.skipLoopDelay(); }
+  // --- DictionaryOrchestratedActivity hooks ---
+  void onLoop() override;
+  void onRender() override;
+  DispatchConfig getDispatchConfig() const override { return {}; }
+  WordSelectNavigator* getNavigator() override { return &navigator; }
 
   void extractWords(std::vector<WordSelectNavigator::WordInfo>& words, std::vector<WordSelectNavigator::Row>& rows,
                     std::string& textPool);

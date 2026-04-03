@@ -1,18 +1,18 @@
-#include "LookedUpWordsActivity.h"
+#include "DictionaryHistoryActivity.h"
 
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <I18n.h>
 
 #include <algorithm>
 
-#include "DictionaryDefinitionActivity.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/Dictionary.h"
 #include "util/LookupHistory.h"
 
-const char* LookedUpWordsActivity::glyphFor(LookupHistory::Status s) {
+const char* DictionaryHistoryActivity::glyphFor(LookupHistory::Status s) {
   switch (s) {
     case LookupHistory::Status::Direct:
       return "\xe2\x88\x9a";  // √ U+221A
@@ -29,54 +29,24 @@ const char* LookedUpWordsActivity::glyphFor(LookupHistory::Status s) {
   }
 }
 
-void LookedUpWordsActivity::onEnter() {
+void DictionaryHistoryActivity::onEnter() {
   Activity::onEnter();
-  entries = LookupHistory::load(cachePath);
+  entries = LookupHistory::load(orchestrator.getCachePath());
   requestUpdate();
 }
 
-void LookedUpWordsActivity::onExit() {
-  controller.onExit();
-  Activity::onExit();
+void DictionaryHistoryActivity::onHistoryModified() {
+  entries = LookupHistory::load(orchestrator.getCachePath());
+  if (selectedIndex >= static_cast<int>(entries.size())) {
+    selectedIndex = std::max(0, static_cast<int>(entries.size()) - 1);
+  }
 }
 
-void LookedUpWordsActivity::loop() {
-  if (controller.isActive()) {
-    switch (controller.handleInput()) {
-      case DictionaryLookupController::LookupEvent::FoundDefinition: {
-        LookupHistory::addWord(cachePath, controller.getLookupWord(),
-                               DictionaryLookupController::toHistStatus(controller.getFoundStatus()));
-        startActivityForResult(
-            std::make_unique<DictionaryDefinitionActivity>(renderer, mappedInput, controller.getFoundWord(),
-                                                           controller.getFoundLocation(), true, cachePath),
-            [this](const ActivityResult& result) {
-              entries = LookupHistory::load(cachePath);
-              if (!result.isCancelled) {
-                setResult(ActivityResult{});
-                finish();
-              } else {
-                requestUpdate();
-              }
-            });
-        break;
-      }
-      case DictionaryLookupController::LookupEvent::NotFoundDismissedBack:
-        entries = LookupHistory::load(cachePath);
-        requestUpdate();
-        break;
-      case DictionaryLookupController::LookupEvent::NotFoundDismissedDone:
-        setResult(ActivityResult{});
-        finish();
-        break;
-      case DictionaryLookupController::LookupEvent::Cancelled:
-        requestUpdate();
-        break;
-      default:
-        break;
-    }
-    return;
-  }
+// ---------------------------------------------------------------------------
+// Input loop (onLoop — dispatch handled by base class)
+// ---------------------------------------------------------------------------
 
+void DictionaryHistoryActivity::onLoop() {
   if (entries.empty()) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       ActivityResult r;
@@ -97,14 +67,13 @@ void LookedUpWordsActivity::loop() {
   }
 
   if (deleteConfirmMode) {
-    // Consume the Confirm release that follows the threshold-fire.
     if (confirmReleaseConsumed && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       confirmReleaseConsumed = false;
       return;
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      LookupHistory::removeAt(cachePath, fileIndexOf(selectedIndex));
-      entries = LookupHistory::load(cachePath);
+      LookupHistory::removeAt(orchestrator.getCachePath(), fileIndexOf(selectedIndex));
+      entries = LookupHistory::load(orchestrator.getCachePath());
       deleteConfirmMode = false;
       if (selectedIndex >= static_cast<int>(entries.size())) {
         selectedIndex = std::max(0, static_cast<int>(entries.size()) - 1);
@@ -141,7 +110,7 @@ void LookedUpWordsActivity::loop() {
   });
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    controller.startLookup(entries[selectedIndex].word);
+    orchestrator.startLookup(entries[selectedIndex].word);
     return;
   }
 
@@ -154,10 +123,11 @@ void LookedUpWordsActivity::loop() {
   }
 }
 
-void LookedUpWordsActivity::render(RenderLock&&) {
-  renderer.clearScreen();
-  if (controller.render()) return;
+// ---------------------------------------------------------------------------
+// Render (onRender — clearScreen and orchestrator overlay handled by base)
+// ---------------------------------------------------------------------------
 
+void DictionaryHistoryActivity::onRender() {
   const int pageWidth = renderer.getScreenWidth();
   const int pageHeight = renderer.getScreenHeight();
   const auto& metrics = UITheme::getInstance().getMetrics();

@@ -1,19 +1,15 @@
 #include "DictionaryWordSelectActivity.h"
 
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <I18n.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #include <algorithm>
 
 #include "CrossPointSettings.h"
-#include "DictionaryDefinitionActivity.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
-#include "util/Dictionary.h"
-#include "util/LookupHistory.h"
 
 void DictionaryWordSelectActivity::onEnter() {
   Activity::onEnter();
@@ -25,11 +21,6 @@ void DictionaryWordSelectActivity::onEnter() {
   mergeHyphenatedWords(words, rows, textPool);
   navigator.load(std::move(words), std::move(rows), std::move(textPool));
   requestUpdate();
-}
-
-void DictionaryWordSelectActivity::onExit() {
-  controller.onExit();
-  Activity::onExit();
 }
 
 void DictionaryWordSelectActivity::extractWords(std::vector<WordSelectNavigator::WordInfo>& words,
@@ -59,7 +50,6 @@ void DictionaryWordSelectActivity::extractWords(std::vector<WordSelectNavigator:
       const std::string& wordText = *wordIt;
       const EpdFontFamily::Style wordStyle = (styleIt != styleList.end()) ? *styleIt : EpdFontFamily::REGULAR;
 
-      // Skip tokens with no alphanumeric characters (bullets, punctuation, etc.)
       if (!std::any_of(wordText.begin(), wordText.end(), [](unsigned char c) { return std::isalnum(c); })) {
         ++wordIt;
         ++xIt;
@@ -67,7 +57,6 @@ void DictionaryWordSelectActivity::extractWords(std::vector<WordSelectNavigator:
         continue;
       }
 
-      // Split on en-dash (U+2013: E2 80 93) and em-dash (U+2014: E2 80 94)
       std::vector<size_t> splitStarts;
       splitStarts.reserve(4);
       size_t partStart = 0;
@@ -189,7 +178,6 @@ void DictionaryWordSelectActivity::mergeHyphenatedWords(std::vector<WordSelectNa
     words[nextWordIdx].continuationIndex = nextWordIdx;
   }
 
-  // Cross-page hyphenation
   if (!nextPageFirstWord.empty() && !rows.empty()) {
     int lastWordIdx = rows.back().wordIndices.back();
     const char* lastWord = textPool.data() + words[lastWordIdx].textOffset;
@@ -223,41 +211,11 @@ void DictionaryWordSelectActivity::mergeHyphenatedWords(std::vector<WordSelectNa
       rows.end());
 }
 
-void DictionaryWordSelectActivity::loop() {
-  if (controller.isActive()) {
-    switch (controller.handleInput()) {
-      case DictionaryLookupController::LookupEvent::FoundDefinition: {
-        LookupHistory::addWord(cachePath, controller.getLookupWord(),
-                               DictionaryLookupController::toHistStatus(controller.getFoundStatus()));
-        startActivityForResult(
-            std::make_unique<DictionaryDefinitionActivity>(renderer, mappedInput, controller.getFoundWord(),
-                                                           controller.getFoundLocation(), true, cachePath),
-            [this](const ActivityResult& result) {
-              if (!result.isCancelled) {
-                setResult(ActivityResult{});
-                finish();
-              } else {
-                requestUpdate();
-              }
-            });
-        break;
-      }
-      case DictionaryLookupController::LookupEvent::NotFoundDismissedBack:
-        requestUpdate();
-        break;
-      case DictionaryLookupController::LookupEvent::NotFoundDismissedDone:
-        setResult(ActivityResult{});
-        finish();
-        break;
-      case DictionaryLookupController::LookupEvent::Cancelled:
-        requestUpdate();
-        break;
-      default:
-        break;
-    }
-    return;
-  }
+// ---------------------------------------------------------------------------
+// Input loop (onLoop — dispatch handled by base class)
+// ---------------------------------------------------------------------------
 
+void DictionaryWordSelectActivity::onLoop() {
   if (navigator.isEmpty()) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       ActivityResult r;
@@ -272,14 +230,14 @@ void DictionaryWordSelectActivity::loop() {
     requestUpdate();
   }
 
-  if (controller.handleMultiSelect(navigator)) return;
+  if (orchestrator.handleMultiSelect(navigator)) return;
 
   if (navigator.isMultiSelecting()) return;
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     const auto* sel = navigator.getSelected();
     if (!sel) return;
-    controller.lookupOrPopup(navigator.getLookup(*sel));
+    orchestrator.lookupOrPopup(navigator.getLookup(*sel));
     return;
   }
 
@@ -292,11 +250,11 @@ void DictionaryWordSelectActivity::loop() {
   }
 }
 
-void DictionaryWordSelectActivity::render(RenderLock&&) {
-  renderer.clearScreen();
-  if (controller.render()) return;
+// ---------------------------------------------------------------------------
+// Render (onRender — clearScreen and orchestrator overlay handled by base)
+// ---------------------------------------------------------------------------
 
-  // Render the page content
+void DictionaryWordSelectActivity::onRender() {
   page->render(renderer, SETTINGS.getReaderFontId(), marginLeft, marginTop);
 
   const int lineHeight = renderer.getLineHeight(SETTINGS.getReaderFontId());

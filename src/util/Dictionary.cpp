@@ -343,26 +343,6 @@ void Dictionary::findPageBounds(FsFile& oft, FsFile& src, uint32_t srcFileSize, 
 }
 
 // ---------------------------------------------------------------------------
-// Reading helpers
-// ---------------------------------------------------------------------------
-
-std::string Dictionary::readDefinition(const std::string& folderPath, uint32_t offset, uint32_t size) {
-  std::string p = folderPath + ".dict";
-  FsFile dict;
-  if (!Storage.openFileForRead("DICT", p.c_str(), dict)) return "";
-
-  dict.seekSet(offset);
-
-  std::string def(size, '\0');
-  int bytesRead = dict.read(reinterpret_cast<uint8_t*>(&def[0]), size);
-  dict.close();
-
-  if (bytesRead < 0) return "";
-  if (static_cast<uint32_t>(bytesRead) < size) def.resize(bytesRead);
-  return def;
-}
-
-// ---------------------------------------------------------------------------
 // Locate (index search only — no definition read, zero RAM growth)
 // ---------------------------------------------------------------------------
 
@@ -425,12 +405,6 @@ DictLocation Dictionary::locate(const std::string& word, const DictLookupCallbac
 // ---------------------------------------------------------------------------
 // Lookup (convenience wrapper — locate + read into string)
 // ---------------------------------------------------------------------------
-
-std::string Dictionary::lookup(const std::string& word, const DictLookupCallbacks& cbs, const char* cachePath) {
-  auto loc = locate(word, cbs, cachePath);
-  if (!loc.found) return "";
-  return readDefinition(loc.folderPath, loc.offset, loc.size);
-}
 
 // ---------------------------------------------------------------------------
 // Alternate-form lookup (.syn)
@@ -709,7 +683,9 @@ int Dictionary::editDistance(const std::string& a, const std::string& b, int max
   int n = static_cast<int>(b.size());
   if (std::abs(m - n) > maxDist) return maxDist + 1;
 
-  std::vector<int> dp(n + 1);
+  // Static buffer — lookup is single-threaded; avoids ~480 heap alloc/free
+  // cycles per findSimilar() call. Max word length bounded by readWordInto (256).
+  static int dp[256];
   for (int j = 0; j <= n; j++) dp[j] = j;
 
   for (int i = 1; i <= m; i++) {

@@ -5,8 +5,6 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Utf8.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #include <memory>
 #include <numeric>
@@ -18,7 +16,6 @@
 #include "fontIds.h"
 #include "util/Dictionary.h"
 #include "util/IpaUtils.h"
-#include "util/LookupHistory.h"
 
 static constexpr char kBullet[] = "- ";
 
@@ -28,9 +25,10 @@ void DictionaryDefinitionActivity::onEnter() {
   requestUpdate();
 }
 
-void DictionaryDefinitionActivity::onExit() {
-  controller.onExit();
-  Activity::onExit();
+void DictionaryDefinitionActivity::onDefinitionUpdated() {
+  wrapText();
+  currentPage = 0;
+  isWordSelectMode = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -39,9 +37,12 @@ void DictionaryDefinitionActivity::onExit() {
 
 void DictionaryDefinitionActivity::wrapText() {
   layoutLines.clear();
+  layoutLines.shrink_to_fit();  // F-N: release old backing array
   layoutLines.reserve(32);
   isWordSelectMode = false;
   navigator.reset();
+
+  const auto& loc = orchestrator.getFoundLocation();
 
   const auto orient = renderer.getOrientation();
   const auto metrics = UITheme::getInstance().getMetrics();
@@ -65,7 +66,7 @@ void DictionaryDefinitionActivity::wrapText() {
   if (linesPerPage < 1) linesPerPage = 1;
 
   // Choose rendering path based on dictionary content type
-  const DictInfo info = Dictionary::readInfo(foundLocation.folderPath.c_str());
+  const DictInfo info = Dictionary::readInfo(loc.folderPath.c_str());
   if (info.valid && info.sametypesequence[0] == 'h') {
     wrapHtml();
   } else {
@@ -74,6 +75,8 @@ void DictionaryDefinitionActivity::wrapText() {
 
   totalPages = (static_cast<int>(layoutLines.size()) + linesPerPage - 1) / linesPerPage;
   if (totalPages < 1) totalPages = 1;
+
+  layoutLines.shrink_to_fit();  // F-G: reclaim over-reservation
 }
 
 // ---------------------------------------------------------------------------
@@ -81,19 +84,17 @@ void DictionaryDefinitionActivity::wrapText() {
 // ---------------------------------------------------------------------------
 
 void DictionaryDefinitionActivity::wrapHtml() {
+  const auto& loc = orchestrator.getFoundLocation();
   std::vector<IpaTextSpan> ipaRuns;
   const int screenWidth = renderer.getScreenWidth();
   const int maxWidth = screenWidth - leftPadding - rightPadding;
 
-  // Indent step: 3 spaces worth of pixels at regular weight
   const int indentStep = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), "   ");
   const int bulletWidth = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), kBullet);
 
-  // Heap-allocate the renderer — internal buffers are too large for the stack.
-  // Stream from .dict file — the full definition is never held in RAM.
   auto htmlRenderer = std::make_unique<DictHtmlRenderer>();
-  const std::string dictPath = foundLocation.folderPath + ".dict";
-  const auto& spans = htmlRenderer->renderFromFile(dictPath.c_str(), foundLocation.offset, foundLocation.size);
+  const std::string dictPath = loc.folderPath + ".dict";
+  const auto& spans = htmlRenderer->renderFromFile(dictPath.c_str(), loc.offset, loc.size);
 
   LayoutLine currentLine;
   int currentX = 0;
@@ -121,7 +122,6 @@ void DictionaryDefinitionActivity::wrapHtml() {
     currentX += width;
   };
 
-  // Measure and append a string that may contain mixed IPA/non-IPA runs.
   auto getMixedWidth = [&](const char* text, EpdFontFamily::Style style) -> int {
     ipaRuns.clear();
     splitIpaRuns(text, ipaRuns);
@@ -140,7 +140,6 @@ void DictionaryDefinitionActivity::wrapHtml() {
     }
   };
 
-  // Break a single token at codepoint boundaries when it is wider than the available line width.
   auto breakToken = [&](const std::string& tok, EpdFontFamily::Style style, uint8_t indentLevel) {
     const auto* bp = reinterpret_cast<const uint8_t*>(tok.c_str());
     std::string pending;
@@ -204,10 +203,8 @@ void DictionaryDefinitionActivity::wrapHtml() {
 
     const int spanWidth = getMixedWidth(span.text, style);
     if (currentX + spanWidth <= maxWidth) {
-      // Fast path: entire span fits on the current line.
       appendMixed(span.text, style);
     } else {
-      // Word-wrap within the span.
       const char* p = span.text;
       while (*p) {
         bool hadSpace = false;
@@ -242,7 +239,6 @@ void DictionaryDefinitionActivity::wrapHtml() {
   }
 
   flushLine();
-  // htmlRenderer freed here; span text has been copied into layoutLines
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +246,7 @@ void DictionaryDefinitionActivity::wrapHtml() {
 // ---------------------------------------------------------------------------
 
 void DictionaryDefinitionActivity::wrapPlain() {
+  const auto& loc = orchestrator.getFoundLocation();
   std::vector<IpaTextSpan> ipaRuns;
   const int screenWidth = renderer.getScreenWidth();
   const int maxWidth = screenWidth - leftPadding - rightPadding;
@@ -301,13 +298,12 @@ void DictionaryDefinitionActivity::wrapPlain() {
     currentWord.clear();
   };
 
-  // Stream from .dict file — the full definition is never held in RAM.
-  const std::string dictPath = foundLocation.folderPath + ".dict";
+  const std::string dictPath = loc.folderPath + ".dict";
   FsFile dictFile;
   if (!Storage.openFileForRead("DICT", dictPath.c_str(), dictFile)) return;
-  dictFile.seekSet(foundLocation.offset);
+  dictFile.seekSet(loc.offset);
 
-  uint32_t remaining = foundLocation.size;
+  uint32_t remaining = loc.size;
   char chunk[512];
 
   while (remaining > 0) {
@@ -362,11 +358,11 @@ void DictionaryDefinitionActivity::extractWordsFromLayout() {
 
     for (const auto& seg : line.segments) {
       const int segFontId = seg.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId();
-      const int spaceWidth = renderer.getSpaceWidth(segFontId, seg.style);
+      const int segSpaceWidth = renderer.getSpaceWidth(segFontId, seg.style);
       const char* p = seg.text.c_str();
       while (*p) {
         while (*p == ' ') {
-          x += spaceWidth;
+          x += segSpaceWidth;
           ++p;
         }
         if (!*p) break;
@@ -405,58 +401,23 @@ void DictionaryDefinitionActivity::extractWordsFromLayout() {
 }
 
 // ---------------------------------------------------------------------------
-// Input loop
+// Input loop (onLoop — dispatch already handled by base class)
 // ---------------------------------------------------------------------------
 
-void DictionaryDefinitionActivity::loop() {
-  // --- Controller active (LookingUp / AltFormPrompt / NotFound) ---
-  if (controller.isActive()) {
-    switch (controller.handleInput()) {
-      case DictionaryLookupController::LookupEvent::FoundDefinition:
-        if (!cachePath.empty() && !chainBackNavInProgress) {
-          LookupHistory::addWord(cachePath, controller.getLookupWord(),
-                                 DictionaryLookupController::toHistStatus(controller.getFoundStatus()));
-          chainWords.push_back(headword);
-        }
-        chainBackNavInProgress = false;
-        headword = controller.getFoundWord();
-        foundLocation = controller.getFoundLocation();
-        wrapText();
-        currentPage = 0;
-        isWordSelectMode = false;
-        requestUpdate();
-        break;
-      case DictionaryLookupController::LookupEvent::NotFoundDismissedBack:
-        requestUpdate();
-        break;
-      case DictionaryLookupController::LookupEvent::NotFoundDismissedDone:
-        setResult(ActivityResult{});
-        finish();
-        break;
-      case DictionaryLookupController::LookupEvent::Cancelled:
-        isWordSelectMode = false;
-        navigator.reset();
-        requestUpdate();
-        break;
-      default:
-        break;
-    }
-    return;
-  }
-
+void DictionaryDefinitionActivity::onLoop() {
   // --- Word-select mode ---
   if (isWordSelectMode) {
     if (navigator.handleNavigation(mappedInput, renderer)) {
       requestUpdate();
     }
 
-    if (controller.handleMultiSelect(navigator)) return;
+    if (orchestrator.handleMultiSelect(navigator)) return;
 
     if (!navigator.isMultiSelecting()) {
       if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
         const auto* sel = navigator.getSelected();
         if (!sel) return;
-        controller.lookupOrPopup(navigator.getLookup(*sel));
+        orchestrator.lookupOrPopup(navigator.getLookup(*sel));
         return;
       }
 
@@ -495,37 +456,29 @@ void DictionaryDefinitionActivity::loop() {
     requestUpdate();
   }
 
+  // Confirm: enter word-select mode (showLookupButton always true — Q-showLookup)
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (showLookupButton) {
-      extractWordsFromLayout();
-      if (!navigator.isEmpty()) {
-        isWordSelectMode = true;
-        requestUpdate();
-      }
-    } else {
-      ActivityResult r;
-      r.isCancelled = true;
-      setResult(std::move(r));
-      finish();
+    extractWordsFromLayout();
+    if (!navigator.isEmpty()) {
+      isWordSelectMode = true;
+      requestUpdate();
     }
     return;
   }
 
-  // Long press Back: exit-all (fire at threshold, only when lookup button shown).
-  if (showLookupButton && mappedInput.isPressed(MappedInputManager::Button::Back) &&
+  // Long press Back: exit-all (fire at threshold).
+  if (mappedInput.isPressed(MappedInputManager::Button::Back) &&
       mappedInput.getHeldTime() >= Dictionary::LONG_PRESS_MS) {
-    setResult(ActivityResult{});  // Done: isCancelled=false — exit all the way
+    setResult(ActivityResult{});
     finish();
     return;
   }
 
+  // Short press Back: chain pop or exit.
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) &&
-      (!showLookupButton || mappedInput.getHeldTime() < Dictionary::LONG_PRESS_MS)) {
-    if (!cachePath.empty() && !chainWords.empty()) {
-      std::string prevWord = chainWords.back();
-      chainWords.pop_back();
-      chainBackNavInProgress = true;
-      controller.startLookup(prevWord);
+      mappedInput.getHeldTime() < Dictionary::LONG_PRESS_MS) {
+    if (orchestrator.canPopChain()) {
+      orchestrator.popChain();
       return;
     }
     ActivityResult r;
@@ -537,13 +490,10 @@ void DictionaryDefinitionActivity::loop() {
 }
 
 // ---------------------------------------------------------------------------
-// Render
+// Render (onRender — clearScreen and orchestrator overlay handled by base)
 // ---------------------------------------------------------------------------
 
-void DictionaryDefinitionActivity::render(RenderLock&&) {
-  renderer.clearScreen();
-  if (controller.render()) return;
-
+void DictionaryDefinitionActivity::onRender() {
   const auto metrics = UITheme::getInstance().getMetrics();
   const int lineHeight = static_cast<int>(renderer.getLineHeight(SETTINGS.getDefinitionFontId()) *
                                           SETTINGS.getDefinitionLineCompression());
@@ -553,7 +503,7 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   GUI.drawHeader(renderer,
                  Rect{contentX, hintGutterHeight + metrics.topPadding, renderer.getScreenWidth() - hintGutterWidth,
                       metrics.headerHeight},
-                 headword.c_str());
+                 orchestrator.getFoundWord().c_str());
 
   // Body: draw layout lines for the current page (BW pass)
   const int startLine = currentPage * linesPerPage;
@@ -585,7 +535,6 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   // Word-select mode: overlay highlighted word(s)
   if (isWordSelectMode) {
     navigator.renderHighlight(renderer, lineHeight);
-    // Empty button hints in word-select mode (same convention as EPUB word-select)
     const auto labels = mappedInput.mapLabels("", "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -601,15 +550,13 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
                       renderer.getScreenHeight() - metrics.buttonHintsHeight - metrics.verticalSpacing, pageInfo);
   }
 
-  const char* btn2 = showLookupButton ? tr(STR_LOOKUP_SHORT) : "";
   const char* btn3 = totalPages > 1 ? tr(STR_DIR_UP) : "";
   const char* btn4 = totalPages > 1 ? tr(STR_DIR_DOWN) : "";
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), btn2, btn3, btn4);
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_LOOKUP_SHORT), btn3, btn4);
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 
-  // Anti-aliasing pass: overlay grayscale body text on top of the BW display
   if (SETTINGS.textAntiAliasing) {
     ReaderUtils::renderAntiAliased(renderer, renderBody);
   }

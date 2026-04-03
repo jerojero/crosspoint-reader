@@ -3,8 +3,11 @@
 #include <Epub/FootnoteEntry.h>
 #include <Epub/Section.h>
 
+#include <memory>
+
 #include "EpubReaderMenuActivity.h"
 #include "activities/Activity.h"
+#include "util/DictionaryLookupOrchestrator.h"
 
 class EpubReaderActivity final : public Activity {
   std::shared_ptr<Epub> epub;
@@ -28,6 +31,10 @@ class EpubReaderActivity final : public Activity {
   bool skipNextButtonCheck = false;  // Skip button processing for one frame after subactivity exit
   bool automaticPageTurnActive = false;
   bool ignoreBackUntilRelease = false;  // Suppress Back bleed-through after dictionary chain exit
+
+  // Shared dictionary lookup orchestrator — lazy-constructed on first use.
+  std::unique_ptr<DictionaryLookupOrchestrator> lookupOrchestrator;
+  DictionaryLookupOrchestrator& ensureOrchestrator();
 
   // Footnote support
   std::vector<FootnoteEntry> currentPageFootnotes;

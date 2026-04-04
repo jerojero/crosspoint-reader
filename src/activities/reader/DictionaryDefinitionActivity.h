@@ -30,10 +30,19 @@ class DictionaryDefinitionActivity final : public DictionaryOrchestratedActivity
     bool isListItem = false;
   };
 
+  // Forward-declared; defined in .cpp. Holds state for HTML streaming wrap.
+  struct HtmlWrapCtx;
+
+  // Current page layout (one page only — rebuilt on each page turn)
   std::vector<LayoutLine> layoutLines;
   int currentPage = 0;
   int linesPerPage = 0;
   int totalPages = 0;
+  int totalLineCount = 0;
+
+  // Content type cached from .ifo ('h'=html, anything else=plain text).
+  // Set once per definition in scanDefinition(); avoids re-reading .ifo on page turns.
+  char contentType = 'm';
 
   // Orientation-aware layout gutters
   int leftPadding = 20;
@@ -57,8 +66,10 @@ class DictionaryDefinitionActivity final : public DictionaryOrchestratedActivity
   void onDispatchCancelled() override { isWordSelectMode = false; }
   void onDefinitionUpdated() override;
 
-  void wrapText();
-  void wrapHtml();
-  void wrapPlain();
+  // Streaming scan: counts total wrapped lines, computes totalPages,
+  // and builds layoutLines for page 0 in a single pass.
+  void scanDefinition();
+  // Rebuild layoutLines for the given page (one page only).
+  void buildPageLayout(int page);
   void extractWordsFromLayout();
 };

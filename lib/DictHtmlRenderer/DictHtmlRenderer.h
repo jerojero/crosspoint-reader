@@ -6,6 +6,15 @@
 #include <string>
 #include <vector>
 
+// Function-pointer callback for streaming mode. Zero overhead — no heap
+// allocation, no vtable, no std::function bloat. The text pointer is valid
+// only for the duration of the callback; caller must copy if needed.
+struct SpanVisitor {
+  void* ctx = nullptr;
+  void (*onSpan)(void* ctx, const char* text, int textLen, bool bold, bool italic, bool underline,
+                 uint8_t indentLevel, bool newlineBefore, bool isListItem) = nullptr;
+};
+
 /**
  * A styled text span produced by DictHtmlRenderer.
  */
@@ -46,6 +55,12 @@ class DictHtmlRenderer {
   // definition is never held in RAM. Entity resolution handles cross-chunk boundaries.
   // The file must be open for reading; caller is responsible for close.
   const std::vector<StyledSpan>& renderFromFile(const char* dictPath, uint32_t offset, uint32_t size);
+
+  // Streaming mode: parse HTML from a .dict file and invoke visitor.onSpan()
+  // for each styled text span instead of accumulating into textBuf/spans.
+  // No output buffers are allocated — peak RAM is ~6KB (expat + tagStack).
+  // Supports arbitrarily large definitions with bounded memory.
+  void renderFromFileStreaming(const char* dictPath, uint32_t offset, uint32_t size, const SpanVisitor& visitor);
 
 #ifdef DICT_HTML_RENDERER_TRACK_UNKNOWN
   bool hasUnknownTags() const { return unknownTagCount > 0; }
@@ -144,6 +159,10 @@ class DictHtmlRenderer {
 
   XML_Parser parser = nullptr;
   bool parseError = false;
+
+  // Streaming mode state — set during renderFromFileStreaming(), cleared after.
+  SpanVisitor streamVisitor;
+  bool streamingMode = false;
 
 #ifdef DICT_HTML_RENDERER_TRACK_UNKNOWN
   static void extractLastWord(const char* text, int len, char* out, int outSize);

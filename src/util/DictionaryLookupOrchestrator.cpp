@@ -247,8 +247,8 @@ DictionaryLookupOrchestrator::LookupEvent DictionaryLookupOrchestrator::handleIn
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       state = LookupState::Idle;
-      nextIsSuggestion = false;
-      return LookupEvent::Cancelled;
+      handleLookupFailed();
+      return LookupEvent::None;
     }
     return LookupEvent::None;
   }
@@ -356,7 +356,12 @@ void DictionaryLookupOrchestrator::handleLookupFailed() {
         std::make_unique<DictionarySuggestionsActivity>(renderer, mappedInput, std::move(similar)),
         [this](const ActivityResult& result) {
           if (result.isCancelled) {
-            setNotFound();
+            if (!cachePath.empty()) {
+              LookupHistory::addWord(cachePath, lookupWord, LookupHistory::Status::NotFound);
+              historyModified = true;
+            }
+            nextIsSuggestion = false;
+            activityManager.requestUpdate();
             return;
           }
           const auto& wr = std::get<WordResult>(result.data);

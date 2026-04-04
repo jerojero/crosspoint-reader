@@ -35,7 +35,7 @@ std::string Dictionary::readDictPath(const char* cachePath) {
     FsFile f;
     if (Storage.openFileForRead("DICT", binPath, f)) {
       const int sz = static_cast<int>(f.fileSize());
-      if (sz > 0) {
+      if (sz > 0 && sz <= 256) {
         std::string result(sz, '\0');
         const int n = f.read(&result[0], sz);
         f.close();
@@ -55,7 +55,7 @@ std::string Dictionary::readDictPath(const char* cachePath) {
   FsFile f;
   if (!Storage.openFileForRead("DICT", binPath, f)) return "";
   const int sz = static_cast<int>(f.fileSize());
-  if (sz <= 0) {
+  if (sz <= 0 || sz > 256) {
     f.close();
     return "";
   }
@@ -390,6 +390,11 @@ DictLocation Dictionary::locate(const std::string& word, const DictLookupCallbac
                     (static_cast<uint32_t>(suffix[6]) << 8) | static_cast<uint32_t>(suffix[7]);
       result.found = true;
       idx.close();
+      // Cache sametypesequence from .ifo (avoids re-reading on every page turn)
+      {
+        DictInfo info = readInfo(result.folderPath.c_str());
+        result.sametypesequence = (info.valid && info.sametypesequence[0] != '\0') ? info.sametypesequence[0] : 'm';
+      }
       if (cbs.onProgress) cbs.onProgress(cbs.ctx, 100);
       return result;
     }
@@ -504,7 +509,7 @@ std::string Dictionary::resolveAltForm(const std::string& word, const char* cach
 
 std::vector<std::string> Dictionary::getStemVariants(const std::string& word) {
   std::vector<std::string> variants;
-  variants.reserve(8);
+  variants.reserve(32);
   size_t len = word.size();
   if (len < 3) return variants;
 
@@ -785,6 +790,10 @@ std::vector<std::string> Dictionary::findSimilar(const std::string& word, int ma
     int dist = editDistance(wordBuf, word, maxDist);
     if (dist <= maxDist) {
       candidates.push_back({std::string(wordBuf, static_cast<size_t>(len)), dist});
+      // Self-limit: tighten maxDist when too many candidates accumulate
+      if (static_cast<int>(candidates.size()) >= maxResults * 4) {
+        maxDist = std::max(1, maxDist - 1);
+      }
     }
   }
 

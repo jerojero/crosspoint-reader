@@ -135,6 +135,18 @@ void DictHtmlRenderer::reset() {
 void DictHtmlRenderer::pushSpan() {
   if (pendingText.empty()) return;
 
+  if (streamingMode) {
+    // Streaming: invoke visitor directly, never accumulate.
+    if (streamVisitor.onSpan) {
+      streamVisitor.onSpan(streamVisitor.ctx, pendingText.c_str(), static_cast<int>(pendingText.size()), fmt.bold,
+                           fmt.italic, fmt.underline, fmt.indentLevel, newlinePending, listItemPending);
+    }
+    pendingText.clear();
+    newlinePending = false;
+    listItemPending = false;
+    return;
+  }
+
   StyledSpan span;
   span.textOffset = static_cast<uint32_t>(textBuf.size());
   span.bold = fmt.bold;
@@ -664,7 +676,6 @@ const std::vector<StyledSpan>& DictHtmlRenderer::renderFromFile(const char* dict
       uint32_t space = static_cast<uint32_t>(sizeof(chunk) - carryLen);
       uint32_t toRead = remaining < space ? remaining : space;
       if (carryLen > 0) {
-        memmove(chunk + carryLen, chunk, 0);  // no-op, just reserving layout
         memcpy(chunk, carry, carryLen);
       }
       int n = file.read(reinterpret_cast<uint8_t*>(chunk + carryLen), static_cast<int>(toRead));
@@ -696,6 +707,82 @@ const std::vector<StyledSpan>& DictHtmlRenderer::renderFromFile(const char* dict
   }
 
   return spans;
+}
+
+// ---------------------------------------------------------------------------
+// Streaming render from .dict file (zero accumulation — visitor callback)
+// ---------------------------------------------------------------------------
+
+void DictHtmlRenderer::renderFromFileStreaming(const char* dictPath, uint32_t offset, uint32_t size,
+                                               const SpanVisitor& visitor) {
+  reset();
+  streamingMode = true;
+  streamVisitor = visitor;
+
+  if (!parser) {
+    parseError = true;
+    streamingMode = false;
+    streamVisitor = {};
+    return;
+  }
+
+  FsFile file;
+  if (!Storage.openFileForRead("DICT", dictPath, file)) {
+    LOG_ERR("DHTML", "Failed to open: %s", dictPath);
+    streamingMode = false;
+    streamVisitor = {};
+    return;
+  }
+  file.seekSet(offset);
+
+  XML_SetUserData(parser, this);
+  XML_SetElementHandler(parser, onStart, onEnd);
+  XML_SetCharacterDataHandler(parser, onText);
+
+  static constexpr const char kOpen[] = "<_root>";
+  static constexpr const char kClose[] = "</_root>";
+
+  if (XML_Parse(parser, kOpen, static_cast<int>(sizeof(kOpen) - 1), 0) != XML_STATUS_OK) {
+    parseError = true;
+  }
+
+  if (!parseError) {
+    char chunk[512];
+    char carry[64];
+    int carryLen = 0;
+    uint32_t remaining = size;
+
+    while (remaining > 0 && !parseError) {
+      uint32_t space = static_cast<uint32_t>(sizeof(chunk) - carryLen);
+      uint32_t toRead = remaining < space ? remaining : space;
+      if (carryLen > 0) {
+        memcpy(chunk, carry, carryLen);
+      }
+      int n = file.read(reinterpret_cast<uint8_t*>(chunk + carryLen), static_cast<int>(toRead));
+      if (n <= 0) break;
+      remaining -= static_cast<uint32_t>(n);
+      int bufLen = carryLen + n;
+      carryLen = 0;
+
+      feedEntityResolved(chunk, bufLen, remaining == 0, carry, &carryLen);
+    }
+
+    if (carryLen > 0 && !parseError) {
+      feedEntityResolved(carry, carryLen, true, nullptr, nullptr);
+    }
+  }
+
+  if (!parseError) {
+    if (XML_Parse(parser, kClose, static_cast<int>(sizeof(kClose) - 1), 1) != XML_STATUS_OK) {
+      parseError = true;
+    }
+  }
+
+  flushPending();
+  file.close();
+
+  streamingMode = false;
+  streamVisitor = {};
 }
 
 // ---------------------------------------------------------------------------

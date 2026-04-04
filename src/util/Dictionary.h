@@ -31,10 +31,11 @@ struct DictInfo {
 
 // Result of an index search — file location of a definition without reading it.
 struct DictLocation {
-  std::string folderPath;  // dictionary base path (e.g. /dictionary/dict-en-en/dict-data)
-  uint32_t offset = 0;     // byte offset in .dict file
-  uint32_t size = 0;       // byte length in .dict file
+  std::string folderPath;       // dictionary base path (e.g. /dictionary/dict-en-en/dict-data)
+  uint32_t offset = 0;          // byte offset in .dict file
+  uint32_t size = 0;            // byte length in .dict file
   bool found = false;
+  char sametypesequence = 'm';  // cached from .ifo: 'h'=html, 'm'=plain text (default)
 };
 
 class Dictionary {

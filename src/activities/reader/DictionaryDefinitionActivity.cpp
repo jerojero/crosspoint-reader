@@ -19,128 +19,77 @@
 
 static constexpr char kBullet[] = "- ";
 
-void DictionaryDefinitionActivity::onEnter() {
-  Activity::onEnter();
-  wrapText();
-  requestUpdate();
-}
-
-void DictionaryDefinitionActivity::onDefinitionUpdated() {
-  wrapText();
-  currentPage = 0;
-  isWordSelectMode = false;
-}
-
 // ---------------------------------------------------------------------------
-// Layout helpers — shared setup
+// HtmlWrapCtx — streaming HTML line-wrapping state (nested type, defined here)
 // ---------------------------------------------------------------------------
 
-void DictionaryDefinitionActivity::wrapText() {
-  layoutLines.clear();
-  layoutLines.shrink_to_fit();  // F-N: release old backing array
-  layoutLines.reserve(32);
-  isWordSelectMode = false;
-  navigator.reset();
+struct DictionaryDefinitionActivity::HtmlWrapCtx {
+  GfxRenderer& renderer;
+  int maxWidth;
+  int indentStep;
+  int bulletWidth;
 
-  const auto& loc = orchestrator.getFoundLocation();
+  // Wrapping cursor
+  int currentX = 0;
+  LayoutLine currentLine;
+  int lineCount = 0;
+  bool lineHasContent = false;  // true once any text is appended to currentLine
+  std::vector<IpaTextSpan> ipaRuns;
 
-  const auto orient = renderer.getOrientation();
-  const auto metrics = UITheme::getInstance().getMetrics();
-  const bool isLandscapeCw = orient == GfxRenderer::Orientation::LandscapeClockwise;
-  const bool isLandscapeCcw = orient == GfxRenderer::Orientation::LandscapeCounterClockwise;
-  const bool isInverted = orient == GfxRenderer::Orientation::PortraitInverted;
-  hintGutterWidth = (isLandscapeCw || isLandscapeCcw) ? metrics.sideButtonHintsWidth : 0;
-  hintGutterHeight = isInverted ? (metrics.buttonHintsHeight + metrics.verticalSpacing) : 0;
-  contentX = isLandscapeCw ? hintGutterWidth : 0;
-  const int sidePadding = metrics.contentSidePadding + SETTINGS.screenMargin;
-  leftPadding = contentX + sidePadding;
-  rightPadding = (isLandscapeCcw ? hintGutterWidth : 0) + sidePadding;
-  bodyStartY = hintGutterHeight + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  // Output gating: when output is non-null, lines in [targetStart, targetEnd) are stored.
+  std::vector<LayoutLine>* output = nullptr;
+  int targetStart = 0;
+  int targetEnd = 0;
 
-  const int lineHeight = static_cast<int>(renderer.getLineHeight(SETTINGS.getDefinitionFontId()) *
-                                          SETTINGS.getDefinitionLineCompression());
-  const int topArea = hintGutterHeight + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
-  const int bottomArea = metrics.buttonHintsHeight + metrics.verticalSpacing;
-
-  linesPerPage = (renderer.getScreenHeight() - topArea - bottomArea) / lineHeight;
-  if (linesPerPage < 1) linesPerPage = 1;
-
-  // Choose rendering path based on dictionary content type
-  const DictInfo info = Dictionary::readInfo(loc.folderPath.c_str());
-  if (info.valid && info.sametypesequence[0] == 'h') {
-    wrapHtml();
-  } else {
-    wrapPlain();
+  void flushLine() {
+    if (!lineHasContent) return;
+    if (output && lineCount >= targetStart && lineCount < targetEnd) {
+      output->push_back(std::move(currentLine));
+    }
+    currentLine = LayoutLine{};
+    currentX = 0;
+    lineHasContent = false;
+    lineCount++;
   }
 
-  totalPages = (static_cast<int>(layoutLines.size()) + linesPerPage - 1) / linesPerPage;
-  if (totalPages < 1) totalPages = 1;
-
-  layoutLines.shrink_to_fit();  // F-G: reclaim over-reservation
-}
-
-// ---------------------------------------------------------------------------
-// HTML path: run DictHtmlRenderer, lay out spans into LayoutLines
-// ---------------------------------------------------------------------------
-
-void DictionaryDefinitionActivity::wrapHtml() {
-  const auto& loc = orchestrator.getFoundLocation();
-  std::vector<IpaTextSpan> ipaRuns;
-  const int screenWidth = renderer.getScreenWidth();
-  const int maxWidth = screenWidth - leftPadding - rightPadding;
-
-  const int indentStep = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), "   ");
-  const int bulletWidth = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), kBullet);
-
-  auto htmlRenderer = std::make_unique<DictHtmlRenderer>();
-  const std::string dictPath = loc.folderPath + ".dict";
-  const auto& spans = htmlRenderer->renderFromFile(dictPath.c_str(), loc.offset, loc.size);
-
-  LayoutLine currentLine;
-  int currentX = 0;
-
-  auto flushLine = [&]() {
-    if (!currentLine.segments.empty()) {
-      layoutLines.push_back(std::move(currentLine));
-      currentLine = LayoutLine{};
-    }
-  };
-
-  auto startLine = [&](uint8_t indent, bool listItem) {
+  void startLine(uint8_t indent, bool listItem) {
     currentLine.indentLevel = indent;
     currentLine.isListItem = listItem;
     currentX = indent * indentStep + (listItem ? bulletWidth : 0);
-  };
+  }
 
-  auto appendToLine = [&](const std::string& text, EpdFontFamily::Style style, bool isIpa, int width) {
-    if (!currentLine.segments.empty() && currentLine.segments.back().style == style &&
-        currentLine.segments.back().isIpa == isIpa) {
-      currentLine.segments.back().text += text;
-    } else {
-      currentLine.segments.push_back({text, style, isIpa});
+  void appendToLine(const std::string& text, EpdFontFamily::Style style, bool isIpa, int width) {
+    lineHasContent = true;
+    if (output && lineCount >= targetStart && lineCount < targetEnd) {
+      if (!currentLine.segments.empty() && currentLine.segments.back().style == style &&
+          currentLine.segments.back().isIpa == isIpa) {
+        currentLine.segments.back().text += text;
+      } else {
+        currentLine.segments.push_back({text, style, isIpa});
+      }
     }
     currentX += width;
-  };
+  }
 
-  auto getMixedWidth = [&](const char* text, EpdFontFamily::Style style) -> int {
+  int getMixedWidth(const char* text, EpdFontFamily::Style style) {
     ipaRuns.clear();
     splitIpaRuns(text, ipaRuns);
     return std::accumulate(ipaRuns.begin(), ipaRuns.end(), 0, [&](int sum, const IpaTextSpan& run) {
       return sum +
              renderer.getTextWidth(run.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId(), run.text.c_str(), style);
     });
-  };
+  }
 
-  auto appendMixed = [&](const char* text, EpdFontFamily::Style style) {
+  void appendMixed(const char* text, EpdFontFamily::Style style) {
     ipaRuns.clear();
     splitIpaRuns(text, ipaRuns);
     for (const auto& run : ipaRuns) {
       const int fontId = run.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId();
       appendToLine(run.text, style, run.isIpa, renderer.getTextWidth(fontId, run.text.c_str(), style));
     }
-  };
+  }
 
-  auto breakToken = [&](const std::string& tok, EpdFontFamily::Style style, uint8_t indentLevel) {
+  void breakToken(const std::string& tok, EpdFontFamily::Style style, uint8_t indentLevel) {
     const auto* bp = reinterpret_cast<const uint8_t*>(tok.c_str());
     std::string pending;
     int pendingWidth = 0;
@@ -177,35 +126,35 @@ void DictionaryDefinitionActivity::wrapHtml() {
       pendingWidth += cpWidth;
     }
     if (!pending.empty()) appendMixed(pending.c_str(), style);
-  };
+  }
 
-  startLine(0, false);
-
-  for (const auto& span : spans) {
-    if (!span.text || span.text[0] == '\0') continue;
+  void processSpan(const char* text, int textLen, bool bold, bool italic, bool underline, uint8_t indentLevel,
+                   bool newlineBefore, bool isListItem) {
+    if (textLen <= 0 || !text || !text[0]) return;
 
     EpdFontFamily::Style style;
-    if (span.bold && span.italic) {
+    if (bold && italic) {
       style = EpdFontFamily::BOLD_ITALIC;
-    } else if (span.bold) {
+    } else if (bold) {
       style = EpdFontFamily::BOLD;
-    } else if (span.italic) {
+    } else if (italic) {
       style = EpdFontFamily::ITALIC;
     } else {
       style = EpdFontFamily::REGULAR;
     }
-    if (span.underline) style = static_cast<EpdFontFamily::Style>(style | EpdFontFamily::UNDERLINE);
+    if (underline) style = static_cast<EpdFontFamily::Style>(style | EpdFontFamily::UNDERLINE);
 
-    if (span.newlineBefore) {
+    if (newlineBefore) {
       flushLine();
-      startLine(span.indentLevel, span.isListItem);
+      startLine(indentLevel, isListItem);
     }
 
-    const int spanWidth = getMixedWidth(span.text, style);
+    // text is null-terminated (comes from pendingText.c_str() in streaming mode)
+    const int spanWidth = getMixedWidth(text, style);
     if (currentX + spanWidth <= maxWidth) {
-      appendMixed(span.text, style);
+      appendMixed(text, style);
     } else {
-      const char* p = span.text;
+      const char* p = text;
       while (*p) {
         bool hadSpace = false;
         while (*p == ' ') {
@@ -218,19 +167,19 @@ void DictionaryDefinitionActivity::wrapHtml() {
         while (*p && *p != ' ') ++p;
         std::string tok(tokStart, p - tokStart);
 
-        bool lineIsEmpty = currentLine.segments.empty();
+        bool lineIsEmpty = !lineHasContent;
         std::string candidate = (!lineIsEmpty && hadSpace) ? " " + tok : tok;
         int candidateWidth = getMixedWidth(candidate.c_str(), style);
 
         if (currentX + candidateWidth > maxWidth && !lineIsEmpty) {
           flushLine();
-          startLine(span.indentLevel, false);
+          startLine(indentLevel, false);
           candidate = tok;
           candidateWidth = getMixedWidth(tok.c_str(), style);
         }
 
         if (currentX + candidateWidth > maxWidth) {
-          breakToken(candidate, style, span.indentLevel);
+          breakToken(candidate, style, indentLevel);
         } else {
           appendMixed(candidate.c_str(), style);
         }
@@ -238,96 +187,322 @@ void DictionaryDefinitionActivity::wrapHtml() {
     }
   }
 
-  flushLine();
+  static void visitorCallback(void* ctx, const char* text, int textLen, bool bold, bool italic, bool underline,
+                              uint8_t indentLevel, bool newlineBefore, bool isListItem) {
+    static_cast<HtmlWrapCtx*>(ctx)->processSpan(text, textLen, bold, italic, underline, indentLevel, newlineBefore,
+                                                isListItem);
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Activity lifecycle
+// ---------------------------------------------------------------------------
+
+void DictionaryDefinitionActivity::onEnter() {
+  Activity::onEnter();
+  scanDefinition();
+  requestUpdate();
+}
+
+void DictionaryDefinitionActivity::onDefinitionUpdated() {
+  scanDefinition();
+  currentPage = 0;
+  isWordSelectMode = false;
 }
 
 // ---------------------------------------------------------------------------
-// Plain text path: word-wrap into single-segment REGULAR lines
+// scanDefinition — single streaming pass: counts lines + builds page 0
 // ---------------------------------------------------------------------------
 
-void DictionaryDefinitionActivity::wrapPlain() {
+void DictionaryDefinitionActivity::scanDefinition() {
+  layoutLines.clear();
+  layoutLines.shrink_to_fit();
+  isWordSelectMode = false;
+  navigator.reset();
+
   const auto& loc = orchestrator.getFoundLocation();
-  std::vector<IpaTextSpan> ipaRuns;
-  const int screenWidth = renderer.getScreenWidth();
-  const int maxWidth = screenWidth - leftPadding - rightPadding;
-  const int spaceWidth = renderer.getSpaceWidth(SETTINGS.getDefinitionFontId(), EpdFontFamily::REGULAR);
 
-  std::string currentWord;
-  std::string currentLineText;
-  int currentLineWidth = 0;
+  // Compute orientation-aware layout parameters
+  const auto orient = renderer.getOrientation();
+  const auto metrics = UITheme::getInstance().getMetrics();
+  const bool isLandscapeCw = orient == GfxRenderer::Orientation::LandscapeClockwise;
+  const bool isLandscapeCcw = orient == GfxRenderer::Orientation::LandscapeCounterClockwise;
+  const bool isInverted = orient == GfxRenderer::Orientation::PortraitInverted;
+  hintGutterWidth = (isLandscapeCw || isLandscapeCcw) ? metrics.sideButtonHintsWidth : 0;
+  hintGutterHeight = isInverted ? (metrics.buttonHintsHeight + metrics.verticalSpacing) : 0;
+  contentX = isLandscapeCw ? hintGutterWidth : 0;
+  const int sidePadding = metrics.contentSidePadding + SETTINGS.screenMargin;
+  leftPadding = contentX + sidePadding;
+  rightPadding = (isLandscapeCcw ? hintGutterWidth : 0) + sidePadding;
+  bodyStartY = hintGutterHeight + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
 
-  auto getMixedWidthPlain = [&](const std::string& text) -> int {
-    ipaRuns.clear();
-    splitIpaRuns(text.c_str(), ipaRuns);
-    return std::accumulate(ipaRuns.begin(), ipaRuns.end(), 0, [&](int sum, const IpaTextSpan& run) {
-      return sum + renderer.getTextWidth(run.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId(), run.text.c_str());
-    });
-  };
+  const int lineHeight = static_cast<int>(renderer.getLineHeight(SETTINGS.getDefinitionFontId()) *
+                                          SETTINGS.getDefinitionLineCompression());
+  const int topArea = hintGutterHeight + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  const int bottomArea = metrics.buttonHintsHeight + metrics.verticalSpacing;
 
-  auto flushLine = [&]() {
-    if (currentLineText.empty()) return;
-    LayoutLine line;
-    ipaRuns.clear();
-    splitIpaRuns(currentLineText.c_str(), ipaRuns);
-    for (const auto& run : ipaRuns) {
-      line.segments.push_back({run.text, EpdFontFamily::REGULAR, run.isIpa});
-    }
-    layoutLines.push_back(std::move(line));
-    currentLineText.clear();
-    currentLineWidth = 0;
-  };
+  linesPerPage = (renderer.getScreenHeight() - topArea - bottomArea) / lineHeight;
+  if (linesPerPage < 1) linesPerPage = 1;
 
-  auto tryAppendWord = [&]() {
-    if (currentWord.empty()) return;
-    const int wordWidth = getMixedWidthPlain(currentWord);
-    if (currentLineText.empty()) {
-      currentLineText = currentWord;
-      currentLineWidth = wordWidth;
-    } else {
-      const int testWidth = currentLineWidth + spaceWidth + wordWidth;
-      if (testWidth <= maxWidth) {
-        currentLineText += ' ';
-        currentLineText += currentWord;
-        currentLineWidth = testWidth;
-      } else {
-        flushLine();
+  // Use content type cached in DictLocation (populated by Dictionary::locate)
+  contentType = loc.sametypesequence;
+
+  if (contentType == 'h') {
+    // HTML: streaming pass with visitor — counts lines and builds page 0
+    const int screenWidth = renderer.getScreenWidth();
+    const int maxWidth = screenWidth - leftPadding - rightPadding;
+    const int indentStep = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), "   ");
+    const int bulletWidth = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), kBullet);
+
+    layoutLines.reserve(static_cast<size_t>(linesPerPage));
+    HtmlWrapCtx ctx{renderer, maxWidth, indentStep, bulletWidth};
+    ctx.output = &layoutLines;
+    ctx.targetStart = 0;
+    ctx.targetEnd = linesPerPage;
+    ctx.startLine(0, false);
+
+    const std::string dictPath = loc.folderPath + ".dict";
+    DictHtmlRenderer htmlRenderer;
+    SpanVisitor visitor;
+    visitor.ctx = &ctx;
+    visitor.onSpan = HtmlWrapCtx::visitorCallback;
+    htmlRenderer.renderFromFileStreaming(dictPath.c_str(), loc.offset, loc.size, visitor);
+
+    ctx.flushLine();
+    totalLineCount = ctx.lineCount;
+  } else {
+    // Plain text: chunked file read — counts lines, builds page 0, records page offsets
+    std::vector<IpaTextSpan> ipaRuns;
+    const int screenWidth = renderer.getScreenWidth();
+    const int maxWidth = screenWidth - leftPadding - rightPadding;
+    const int spaceWidth = renderer.getSpaceWidth(SETTINGS.getDefinitionFontId(), EpdFontFamily::REGULAR);
+
+    std::string currentWord;
+    std::string currentLineText;
+    int currentLineWidth = 0;
+    int lineCount = 0;
+    layoutLines.reserve(static_cast<size_t>(linesPerPage));
+
+    // True when lineCount is in [0, linesPerPage) — i.e. page 0
+    auto inPage = [&]() { return lineCount >= 0 && lineCount < linesPerPage; };
+
+    auto emitLine = [&]() {
+      if (currentLineText.empty()) return;
+      if (inPage()) {
+        LayoutLine line;
+        ipaRuns.clear();
+        splitIpaRuns(currentLineText.c_str(), ipaRuns);
+        for (const auto& run : ipaRuns) {
+          line.segments.push_back({run.text, EpdFontFamily::REGULAR, run.isIpa});
+        }
+        layoutLines.push_back(std::move(line));
+      }
+      currentLineText.clear();
+      currentLineWidth = 0;
+      lineCount++;
+      if (lineCount % linesPerPage == 0) {
+        // Record page boundary (will be adjusted to byte offset below)
+      }
+    };
+
+    auto getMixedWidthPlain = [&](const std::string& text) -> int {
+      ipaRuns.clear();
+      splitIpaRuns(text.c_str(), ipaRuns);
+      return std::accumulate(ipaRuns.begin(), ipaRuns.end(), 0, [&](int sum, const IpaTextSpan& run) {
+        return sum + renderer.getTextWidth(run.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId(), run.text.c_str());
+      });
+    };
+
+    auto tryAppendWord = [&]() {
+      if (currentWord.empty()) return;
+      const int wordWidth = getMixedWidthPlain(currentWord);
+      if (currentLineText.empty()) {
         currentLineText = currentWord;
         currentLineWidth = wordWidth;
-      }
-    }
-    currentWord.clear();
-  };
-
-  const std::string dictPath = loc.folderPath + ".dict";
-  FsFile dictFile;
-  if (!Storage.openFileForRead("DICT", dictPath.c_str(), dictFile)) return;
-  dictFile.seekSet(loc.offset);
-
-  uint32_t remaining = loc.size;
-  char chunk[512];
-
-  while (remaining > 0) {
-    uint32_t toRead = remaining < sizeof(chunk) ? remaining : static_cast<uint32_t>(sizeof(chunk));
-    int n = dictFile.read(reinterpret_cast<uint8_t*>(chunk), static_cast<int>(toRead));
-    if (n <= 0) break;
-    remaining -= static_cast<uint32_t>(n);
-
-    for (int ci = 0; ci < n; ci++) {
-      char c = chunk[ci];
-      if (c == '\n') {
-        tryAppendWord();
-        flushLine();
-      } else if (c == ' ') {
-        tryAppendWord();
       } else {
-        currentWord += c;
+        const int testWidth = currentLineWidth + spaceWidth + wordWidth;
+        if (testWidth <= maxWidth) {
+          currentLineText += ' ';
+          currentLineText += currentWord;
+          currentLineWidth = testWidth;
+        } else {
+          emitLine();
+          currentLineText = currentWord;
+          currentLineWidth = wordWidth;
+        }
+      }
+      currentWord.clear();
+    };
+
+    const std::string dictPath = loc.folderPath + ".dict";
+    FsFile dictFile;
+    if (!Storage.openFileForRead("DICT", dictPath.c_str(), dictFile)) {
+      totalLineCount = 0;
+      totalPages = 1;
+      return;
+    }
+    dictFile.seekSet(loc.offset);
+
+    uint32_t remaining = loc.size;
+    char chunk[512];
+
+    while (remaining > 0) {
+      uint32_t toRead = remaining < sizeof(chunk) ? remaining : static_cast<uint32_t>(sizeof(chunk));
+      int n = dictFile.read(reinterpret_cast<uint8_t*>(chunk), static_cast<int>(toRead));
+      if (n <= 0) break;
+      remaining -= static_cast<uint32_t>(n);
+
+      for (int ci = 0; ci < n; ci++) {
+        char c = chunk[ci];
+        if (c == '\n') {
+          tryAppendWord();
+          emitLine();
+        } else if (c == ' ') {
+          tryAppendWord();
+        } else {
+          currentWord += c;
+        }
       }
     }
+
+    tryAppendWord();
+    emitLine();
+    dictFile.close();
+
+    totalLineCount = lineCount;
   }
 
-  tryAppendWord();
-  flushLine();
-  dictFile.close();
+  totalPages = (totalLineCount + linesPerPage - 1) / linesPerPage;
+  if (totalPages < 1) totalPages = 1;
+}
+
+// ---------------------------------------------------------------------------
+// buildPageLayout — rebuild layoutLines for a single page
+// ---------------------------------------------------------------------------
+
+void DictionaryDefinitionActivity::buildPageLayout(int page) {
+  layoutLines.clear();
+  layoutLines.shrink_to_fit();
+
+  const auto& loc = orchestrator.getFoundLocation();
+  const int targetStart = page * linesPerPage;
+  const int targetEnd = targetStart + linesPerPage;
+
+  if (contentType == 'h') {
+    // HTML: re-stream entire definition, only build lines in target range
+    const int screenWidth = renderer.getScreenWidth();
+    const int maxWidth = screenWidth - leftPadding - rightPadding;
+    const int indentStep = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), "   ");
+    const int bulletWidth = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), kBullet);
+
+    layoutLines.reserve(static_cast<size_t>(linesPerPage));
+    HtmlWrapCtx ctx{renderer, maxWidth, indentStep, bulletWidth};
+    ctx.output = &layoutLines;
+    ctx.targetStart = targetStart;
+    ctx.targetEnd = targetEnd;
+    ctx.startLine(0, false);
+
+    const std::string dictPath = loc.folderPath + ".dict";
+    DictHtmlRenderer htmlRenderer;
+    SpanVisitor visitor;
+    visitor.ctx = &ctx;
+    visitor.onSpan = HtmlWrapCtx::visitorCallback;
+    htmlRenderer.renderFromFileStreaming(dictPath.c_str(), loc.offset, loc.size, visitor);
+    ctx.flushLine();
+  } else {
+    // Plain text: re-stream from beginning, only build lines in target range
+    std::vector<IpaTextSpan> ipaRuns;
+    const int screenWidth = renderer.getScreenWidth();
+    const int maxWidth = screenWidth - leftPadding - rightPadding;
+    const int spaceWidth = renderer.getSpaceWidth(SETTINGS.getDefinitionFontId(), EpdFontFamily::REGULAR);
+
+    std::string currentWord;
+    std::string currentLineText;
+    int currentLineWidth = 0;
+    int lineCount = 0;
+    layoutLines.reserve(static_cast<size_t>(linesPerPage));
+
+    auto inTarget = [&]() { return lineCount >= targetStart && lineCount < targetEnd; };
+
+    auto emitLine = [&]() {
+      if (currentLineText.empty()) return;
+      if (inTarget()) {
+        LayoutLine line;
+        ipaRuns.clear();
+        splitIpaRuns(currentLineText.c_str(), ipaRuns);
+        for (const auto& run : ipaRuns) {
+          line.segments.push_back({run.text, EpdFontFamily::REGULAR, run.isIpa});
+        }
+        layoutLines.push_back(std::move(line));
+      }
+      currentLineText.clear();
+      currentLineWidth = 0;
+      lineCount++;
+    };
+
+    auto getMixedWidthPlain = [&](const std::string& text) -> int {
+      ipaRuns.clear();
+      splitIpaRuns(text.c_str(), ipaRuns);
+      return std::accumulate(ipaRuns.begin(), ipaRuns.end(), 0, [&](int sum, const IpaTextSpan& run) {
+        return sum + renderer.getTextWidth(run.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId(), run.text.c_str());
+      });
+    };
+
+    auto tryAppendWord = [&]() {
+      if (currentWord.empty()) return;
+      const int wordWidth = getMixedWidthPlain(currentWord);
+      if (currentLineText.empty()) {
+        currentLineText = currentWord;
+        currentLineWidth = wordWidth;
+      } else {
+        const int testWidth = currentLineWidth + spaceWidth + wordWidth;
+        if (testWidth <= maxWidth) {
+          currentLineText += ' ';
+          currentLineText += currentWord;
+          currentLineWidth = testWidth;
+        } else {
+          emitLine();
+          currentLineText = currentWord;
+          currentLineWidth = wordWidth;
+        }
+      }
+      currentWord.clear();
+    };
+
+    const std::string dictPath = loc.folderPath + ".dict";
+    FsFile dictFile;
+    if (!Storage.openFileForRead("DICT", dictPath.c_str(), dictFile)) return;
+    dictFile.seekSet(loc.offset);
+
+    uint32_t remaining = loc.size;
+    char chunk[512];
+
+    while (remaining > 0) {
+      // Early exit once we've built the target page
+      if (lineCount >= targetEnd) break;
+
+      uint32_t toRead = remaining < sizeof(chunk) ? remaining : static_cast<uint32_t>(sizeof(chunk));
+      int n = dictFile.read(reinterpret_cast<uint8_t*>(chunk), static_cast<int>(toRead));
+      if (n <= 0) break;
+      remaining -= static_cast<uint32_t>(n);
+
+      for (int ci = 0; ci < n; ci++) {
+        char c = chunk[ci];
+        if (c == '\n') {
+          tryAppendWord();
+          emitLine();
+        } else if (c == ' ') {
+          tryAppendWord();
+        } else {
+          currentWord += c;
+        }
+      }
+    }
+
+    tryAppendWord();
+    emitLine();
+    dictFile.close();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -346,9 +521,9 @@ void DictionaryDefinitionActivity::extractWordsFromLayout() {
   std::string textPool;
   textPool.reserve(512);
 
-  const int startLineIdx = currentPage * linesPerPage;
-  for (int i = 0; i < linesPerPage && (startLineIdx + i) < static_cast<int>(layoutLines.size()); i++) {
-    const LayoutLine& line = layoutLines[startLineIdx + i];
+  // layoutLines now holds exactly one page (indices 0..N)
+  for (int i = 0; i < static_cast<int>(layoutLines.size()); i++) {
+    const LayoutLine& line = layoutLines[i];
     const int16_t lineY = static_cast<int16_t>(bodyStartY + i * lineHeight);
     int x = leftPadding + line.indentLevel * indentStep;
 
@@ -448,11 +623,13 @@ void DictionaryDefinitionActivity::onLoop() {
 
   if (prevPage && currentPage > 0) {
     currentPage--;
+    buildPageLayout(currentPage);
     requestUpdate();
   }
 
   if (nextPage && currentPage < totalPages - 1) {
     currentPage++;
+    buildPageLayout(currentPage);
     requestUpdate();
   }
 
@@ -506,10 +683,10 @@ void DictionaryDefinitionActivity::onRender() {
                  orchestrator.getFoundWord().c_str());
 
   // Body: draw layout lines for the current page (BW pass)
-  const int startLine = currentPage * linesPerPage;
+  // layoutLines holds exactly one page — always start at index 0.
   auto renderBody = [&]() {
-    for (int i = 0; i < linesPerPage && (startLine + i) < static_cast<int>(layoutLines.size()); i++) {
-      const LayoutLine& line = layoutLines[startLine + i];
+    for (int i = 0; i < static_cast<int>(layoutLines.size()); i++) {
+      const LayoutLine& line = layoutLines[i];
       const int y = bodyStartY + i * lineHeight;
       int x = leftPadding + line.indentLevel * indentStep;
 

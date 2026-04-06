@@ -368,8 +368,8 @@ def _extract_pairpos_subtable(subtable, glyph_to_cp, raw_kern):
                     raw_kern[key] = raw_kern.get(key, 0) + xa
     elif subtable.Format == 2:
         # Class-based pairs
-        class_def1 = subtable.ClassDef1.classDefs if subtable.ClassDef1 else {}
-        class_def2 = subtable.ClassDef2.classDefs if subtable.ClassDef2 else {}
+        class_def1 = subtable.ClassDef1.classDefs if hasattr(subtable, 'ClassDef1') and subtable.ClassDef1 else {}
+        class_def2 = subtable.ClassDef2.classDefs if hasattr(subtable, 'ClassDef2') and subtable.ClassDef2 else {}
         coverage_set = set(subtable.Coverage.glyphs)
         for left_glyph in glyph_to_cp:
             if left_glyph not in coverage_set:
@@ -569,7 +569,7 @@ def extract_ligatures_fonttools(font_path, codepoints):
         # Currently extracts 'liga' (standard) and 'rlig' (required) only.
         # To also extract discretionary or historical ligatures, add:
         #   'dlig' - Discretionary Ligatures (e.g., ft, st in Bookerly)
-        #   'hlig' - Historical Ligatures (e.g., long-s+t in OpenDyslexic)
+        #   'hlig' - Historical Ligatures
         # These are off by default in standard text renderers.
         LIGATURE_FEATURES = ('liga', 'rlig')
         liga_lookup_indices = set()

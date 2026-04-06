@@ -38,14 +38,14 @@ inline const std::vector<SettingInfo>& getSettingsList() {
 
       // --- Reader ---
       SettingInfo::Enum(StrId::STR_FONT_FAMILY, &CrossPointSettings::fontFamily,
-                        {StrId::STR_BOOKERLY, StrId::STR_NOTO_SANS, StrId::STR_LEXICA_ULTRALEGIBLE}, "fontFamily",
+                        {StrId::STR_NOTO_SANS, StrId::STR_LEXICA_ULTRALEGIBLE, StrId::STR_ENGRISH}, "fontFamily",
                         StrId::STR_CAT_READER),
       SettingInfo::Enum(StrId::STR_FONT_SIZE, &CrossPointSettings::fontSize,
                         {StrId::STR_SMALL, StrId::STR_MEDIUM, StrId::STR_LARGE, StrId::STR_X_LARGE}, "fontSize",
                         StrId::STR_CAT_READER),
       SettingInfo::Enum(
           StrId::STR_DICT_FONT_FAMILY, &CrossPointSettings::dictionaryFontFamily,
-          {StrId::STR_DICT_USE_GLOBAL, StrId::STR_BOOKERLY, StrId::STR_NOTO_SANS, StrId::STR_LEXICA_ULTRALEGIBLE},
+          {StrId::STR_DICT_USE_GLOBAL, StrId::STR_NOTO_SANS, StrId::STR_LEXICA_ULTRALEGIBLE, StrId::STR_ENGRISH},
           "dictionaryFontFamily", StrId::STR_CAT_READER),
       SettingInfo::Enum(
           StrId::STR_DICT_FONT_SIZE, &CrossPointSettings::dictionaryFontSize,

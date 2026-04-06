@@ -92,15 +92,15 @@ class CrossPointSettings {
   enum SIDE_BUTTON_LAYOUT { PREV_NEXT = 0, NEXT_PREV = 1, SIDE_BUTTON_LAYOUT_COUNT };
 
   // Font family options
-  enum FONT_FAMILY { BOOKERLY = 0, NOTOSANS = 1, LEXICA = 2, FONT_FAMILY_COUNT };
+  enum FONT_FAMILY { NOTOSANS = 0, LEXICA = 1, ENGRISH = 2, FONT_FAMILY_COUNT };
   // Font size options
   enum FONT_SIZE { SMALL = 0, MEDIUM = 1, LARGE = 2, EXTRA_LARGE = 3, FONT_SIZE_COUNT };
   // Definition viewer font overrides (0 = follow reader setting)
   enum DICT_FONT_FAMILY {
     DICT_FONT_GLOBAL = 0,
-    DICT_BOOKERLY = 1,
-    DICT_NOTOSANS = 2,
-    DICT_LEXICA = 3,
+    DICT_NOTOSANS = 1,
+    DICT_LEXICA = 2,
+    DICT_ENGRISH = 3,
     DICT_FONT_FAMILY_COUNT
   };
   enum DICT_FONT_SIZE {
@@ -185,7 +185,7 @@ class CrossPointSettings {
   uint8_t frontButtonLeft = FRONT_HW_LEFT;
   uint8_t frontButtonRight = FRONT_HW_RIGHT;
   // Reader font settings
-  uint8_t fontFamily = BOOKERLY;
+  uint8_t fontFamily = NOTOSANS;
   uint8_t fontSize = MEDIUM;
   uint8_t lineSpacing = NORMAL;
   uint8_t paragraphAlignment = JUSTIFIED;

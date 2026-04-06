@@ -35,44 +35,19 @@ FontDecompressor fontDecompressor;
 FontCacheManager fontCacheManager(renderer.getFontMap());
 
 // Fonts
-EpdFont bookerly14RegularFont(&bookerly_14_regular);
-EpdFont bookerly14BoldFont(&bookerly_14_bold);
-EpdFont bookerly14ItalicFont(&bookerly_14_italic);
-EpdFont bookerly14BoldItalicFont(&bookerly_14_bolditalic);
-EpdFontFamily bookerly14FontFamily(&bookerly14RegularFont, &bookerly14BoldFont, &bookerly14ItalicFont,
-                                   &bookerly14BoldItalicFont);
-#ifndef OMIT_FONTS
-EpdFont bookerly12RegularFont(&bookerly_12_regular);
-EpdFont bookerly12BoldFont(&bookerly_12_bold);
-EpdFont bookerly12ItalicFont(&bookerly_12_italic);
-EpdFont bookerly12BoldItalicFont(&bookerly_12_bolditalic);
-EpdFontFamily bookerly12FontFamily(&bookerly12RegularFont, &bookerly12BoldFont, &bookerly12ItalicFont,
-                                   &bookerly12BoldItalicFont);
-EpdFont bookerly16RegularFont(&bookerly_16_regular);
-EpdFont bookerly16BoldFont(&bookerly_16_bold);
-EpdFont bookerly16ItalicFont(&bookerly_16_italic);
-EpdFont bookerly16BoldItalicFont(&bookerly_16_bolditalic);
-EpdFontFamily bookerly16FontFamily(&bookerly16RegularFont, &bookerly16BoldFont, &bookerly16ItalicFont,
-                                   &bookerly16BoldItalicFont);
-EpdFont bookerly18RegularFont(&bookerly_18_regular);
-EpdFont bookerly18BoldFont(&bookerly_18_bold);
-EpdFont bookerly18ItalicFont(&bookerly_18_italic);
-EpdFont bookerly18BoldItalicFont(&bookerly_18_bolditalic);
-EpdFontFamily bookerly18FontFamily(&bookerly18RegularFont, &bookerly18BoldFont, &bookerly18ItalicFont,
-                                   &bookerly18BoldItalicFont);
-
-EpdFont notosans12RegularFont(&notosans_12_regular);
-EpdFont notosans12BoldFont(&notosans_12_bold);
-EpdFont notosans12ItalicFont(&notosans_12_italic);
-EpdFont notosans12BoldItalicFont(&notosans_12_bolditalic);
-EpdFontFamily notosans12FontFamily(&notosans12RegularFont, &notosans12BoldFont, &notosans12ItalicFont,
-                                   &notosans12BoldItalicFont);
 EpdFont notosans14RegularFont(&notosans_14_regular);
 EpdFont notosans14BoldFont(&notosans_14_bold);
 EpdFont notosans14ItalicFont(&notosans_14_italic);
 EpdFont notosans14BoldItalicFont(&notosans_14_bolditalic);
 EpdFontFamily notosans14FontFamily(&notosans14RegularFont, &notosans14BoldFont, &notosans14ItalicFont,
                                    &notosans14BoldItalicFont);
+#ifndef OMIT_FONTS
+EpdFont notosans12RegularFont(&notosans_12_regular);
+EpdFont notosans12BoldFont(&notosans_12_bold);
+EpdFont notosans12ItalicFont(&notosans_12_italic);
+EpdFont notosans12BoldItalicFont(&notosans_12_bolditalic);
+EpdFontFamily notosans12FontFamily(&notosans12RegularFont, &notosans12BoldFont, &notosans12ItalicFont,
+                                   &notosans12BoldItalicFont);
 EpdFont notosans16RegularFont(&notosans_16_regular);
 EpdFont notosans16BoldFont(&notosans_16_bold);
 EpdFont notosans16ItalicFont(&notosans_16_italic);
@@ -106,6 +81,27 @@ EpdFont lexica18BoldFont(&lexica_18_bold);
 EpdFont lexica18ItalicFont(&lexica_18_italic);
 EpdFont lexica18BoldItalicFont(&lexica_18_bolditalic);
 EpdFontFamily lexica18FontFamily(&lexica18RegularFont, &lexica18BoldFont, &lexica18ItalicFont, &lexica18BoldItalicFont);
+
+EpdFont engrish12RegularFont(&engrish_12_regular);
+EpdFont engrish12BoldFont(&engrish_12_bold);
+EpdFont engrish12ItalicFont(&engrish_12_italic);
+EpdFont engrish12BoldItalicFont(&engrish_12_bolditalic);
+EpdFontFamily engrish12FontFamily(&engrish12RegularFont, &engrish12BoldFont, &engrish12ItalicFont, &engrish12BoldItalicFont);
+EpdFont engrish14RegularFont(&engrish_14_regular);
+EpdFont engrish14BoldFont(&engrish_14_bold);
+EpdFont engrish14ItalicFont(&engrish_14_italic);
+EpdFont engrish14BoldItalicFont(&engrish_14_bolditalic);
+EpdFontFamily engrish14FontFamily(&engrish14RegularFont, &engrish14BoldFont, &engrish14ItalicFont, &engrish14BoldItalicFont);
+EpdFont engrish16RegularFont(&engrish_16_regular);
+EpdFont engrish16BoldFont(&engrish_16_bold);
+EpdFont engrish16ItalicFont(&engrish_16_italic);
+EpdFont engrish16BoldItalicFont(&engrish_16_bolditalic);
+EpdFontFamily engrish16FontFamily(&engrish16RegularFont, &engrish16BoldFont, &engrish16ItalicFont, &engrish16BoldItalicFont);
+EpdFont engrish18RegularFont(&engrish_18_regular);
+EpdFont engrish18BoldFont(&engrish_18_bold);
+EpdFont engrish18ItalicFont(&engrish_18_italic);
+EpdFont engrish18BoldItalicFont(&engrish_18_bolditalic);
+EpdFontFamily engrish18FontFamily(&engrish18RegularFont, &engrish18BoldFont, &engrish18ItalicFont, &engrish18BoldItalicFont);
 #endif  // OMIT_FONTS
 
 EpdFont smallFont(&notosans_8_regular);
@@ -203,20 +199,19 @@ void setupDisplayAndFonts() {
   }
   fontCacheManager.setFontDecompressor(&fontDecompressor);
   renderer.setFontCacheManager(&fontCacheManager);
-  renderer.insertFont(BOOKERLY_14_FONT_ID, bookerly14FontFamily);
-#ifndef OMIT_FONTS
-  renderer.insertFont(BOOKERLY_12_FONT_ID, bookerly12FontFamily);
-  renderer.insertFont(BOOKERLY_16_FONT_ID, bookerly16FontFamily);
-  renderer.insertFont(BOOKERLY_18_FONT_ID, bookerly18FontFamily);
-
-  renderer.insertFont(NOTOSANS_12_FONT_ID, notosans12FontFamily);
   renderer.insertFont(NOTOSANS_14_FONT_ID, notosans14FontFamily);
+#ifndef OMIT_FONTS
+  renderer.insertFont(NOTOSANS_12_FONT_ID, notosans12FontFamily);
   renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
   renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);
   renderer.insertFont(LEXICA_12_FONT_ID, lexica12FontFamily);
   renderer.insertFont(LEXICA_14_FONT_ID, lexica14FontFamily);
   renderer.insertFont(LEXICA_16_FONT_ID, lexica16FontFamily);
   renderer.insertFont(LEXICA_18_FONT_ID, lexica18FontFamily);
+  renderer.insertFont(ENGRISH_12_FONT_ID, engrish12FontFamily);
+  renderer.insertFont(ENGRISH_14_FONT_ID, engrish14FontFamily);
+  renderer.insertFont(ENGRISH_16_FONT_ID, engrish16FontFamily);
+  renderer.insertFont(ENGRISH_18_FONT_ID, engrish18FontFamily);
 #endif  // OMIT_FONTS
   renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);

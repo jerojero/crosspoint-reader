@@ -20,12 +20,18 @@ void RecentBooksActivity::loadRecentBooks() {
   const auto& books = RECENT_BOOKS.getBooks();
   recentBooks.reserve(books.size());
 
+  std::vector<std::string> missing;
   for (const auto& book : books) {
-    // Skip if file no longer exists
     if (!Storage.exists(book.path.c_str())) {
+      missing.push_back(book.path);
       continue;
     }
     recentBooks.push_back(book);
+  }
+
+  // Remove missing books from the store so they don't waste slots
+  for (const auto& path : missing) {
+    RECENT_BOOKS.removeBook(path);
   }
 }
 

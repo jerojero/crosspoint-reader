@@ -102,7 +102,17 @@ bool RecentBooksStore::loadFromFile() {
   if (Storage.exists(RECENT_BOOKS_FILE_JSON)) {
     String json = Storage.readFile(RECENT_BOOKS_FILE_JSON);
     if (!json.isEmpty()) {
-      return JsonSettingsIO::loadRecentBooks(*this, json.c_str());
+      if (!JsonSettingsIO::loadRecentBooks(*this, json.c_str())) return false;
+      // Prune entries whose files no longer exist on the SD card
+      auto before = recentBooks.size();
+      recentBooks.erase(std::remove_if(recentBooks.begin(), recentBooks.end(),
+                                       [](const RecentBook& book) { return !Storage.exists(book.path.c_str()); }),
+                        recentBooks.end());
+      if (recentBooks.size() != before) {
+        LOG_DBG("RBS", "Pruned %d missing book(s) from recent list", (int)(before - recentBooks.size()));
+        saveToFile();
+      }
+      return true;
     }
   }
 

@@ -117,6 +117,9 @@ DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput(
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       state = LookupState::Idle;
       nextIsSuggestion = false;
+      if (!cachePath.empty()) {
+        LookupHistory::addWord(cachePath, lookupWord, LookupHistory::Status::NotFound);
+      }
       return LookupEvent::Cancelled;
     }
     return LookupEvent::None;
@@ -213,6 +216,9 @@ void DictionaryLookupController::handleLookupFailed() {
         std::make_unique<DictionarySuggestionsActivity>(renderer, mappedInput, std::move(similar)),
         [this](const ActivityResult& result) {
           if (result.isCancelled) {
+            if (!cachePath.empty()) {
+              LookupHistory::addWord(cachePath, lookupWord, LookupHistory::Status::NotFound);
+            }
             setNotFound();
             return;
           }

@@ -239,7 +239,6 @@ float CrossPointSettings::getReaderLineCompression() const {
           return 1.0f;
       }
     case LEXICA:
-    case ENGRISH:
       switch (lineSpacing) {
         case TIGHT:
           return 0.90f;
@@ -248,6 +247,18 @@ float CrossPointSettings::getReaderLineCompression() const {
           return 0.95f;
         case WIDE:
           return 1.0f;
+      }
+    case ENGRISH:
+      // Engrish advanceY is ~3x larger than other fonts at the same point size;
+      // scale down to match NotoSans-like line spacing.
+      switch (lineSpacing) {
+        case TIGHT:
+          return 0.31f;
+        case NORMAL:
+        default:
+          return 0.33f;
+        case WIDE:
+          return 0.35f;
       }
   }
 }
@@ -349,7 +360,6 @@ float CrossPointSettings::getDefinitionLineCompression() const {
           return 1.0f;
       }
     case LEXICA:
-    case ENGRISH:
       switch (lineSpacing) {
         case TIGHT:
           return 0.90f;
@@ -358,6 +368,18 @@ float CrossPointSettings::getDefinitionLineCompression() const {
           return 0.95f;
         case WIDE:
           return 1.0f;
+      }
+    case ENGRISH:
+      // Engrish advanceY is ~3x larger than other fonts at the same point size;
+      // scale down to match NotoSans-like line spacing.
+      switch (lineSpacing) {
+        case TIGHT:
+          return 0.31f;
+        case NORMAL:
+        default:
+          return 0.33f;
+        case WIDE:
+          return 0.35f;
       }
   }
 }

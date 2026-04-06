@@ -7,6 +7,7 @@
 
 #include <algorithm>
 
+#include "../../util/ReadingStatus.h"
 #include "BookInfoActivity.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
@@ -113,7 +114,18 @@ void RecentBooksActivity::render(RenderLock&&) {
   } else {
     GUI.drawList(
         renderer, Rect{0, contentTop, pageWidth, contentHeight}, recentBooks.size(), selectorIndex,
-        [this](int index) { return recentBooks[index].title; },
+        [this](int index) {
+          std::string title = recentBooks[index].title;
+          if (FsHelpers::hasEpubExtension(recentBooks[index].path)) {
+            auto status = getReadingStatus(recentBooks[index].path);
+            if (status == ReadingStatus::Finished) {
+              title = "[\xE2\x88\x9A] " + title;
+            } else if (status == ReadingStatus::InProgress) {
+              title = "[~] " + title;
+            }
+          }
+          return title;
+        },
         [this](int index) {
           const auto& book = recentBooks[index];
           if (!book.author.empty() && !book.series.empty()) return book.author + "\n" + book.series;

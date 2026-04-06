@@ -100,7 +100,7 @@ class CrossPointSettings {
     DICT_FONT_GLOBAL = 0,
     DICT_BOOKERLY = 1,
     DICT_NOTOSANS = 2,
-    DICT_OPENDYSLEXIC = 3,
+    DICT_LEXICA = 3,
     DICT_FONT_FAMILY_COUNT
   };
   enum DICT_FONT_SIZE {

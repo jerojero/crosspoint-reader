@@ -326,17 +326,17 @@ int CrossPointSettings::getDefinitionFontId() const {
         case EXTRA_LARGE:
           return NOTOSANS_18_FONT_ID;
       }
-    case OPENDYSLEXIC:
+    case LEXICA:
       switch (effSize) {
         case SMALL:
-          return OPENDYSLEXIC_8_FONT_ID;
+          return LEXICA_12_FONT_ID;
         case MEDIUM:
         default:
-          return OPENDYSLEXIC_10_FONT_ID;
+          return LEXICA_14_FONT_ID;
         case LARGE:
-          return OPENDYSLEXIC_12_FONT_ID;
+          return LEXICA_16_FONT_ID;
         case EXTRA_LARGE:
-          return OPENDYSLEXIC_14_FONT_ID;
+          return LEXICA_18_FONT_ID;
       }
   }
 }
@@ -367,7 +367,7 @@ float CrossPointSettings::getDefinitionLineCompression() const {
         case WIDE:
           return 1.0f;
       }
-    case OPENDYSLEXIC:
+    case LEXICA:
       switch (lineSpacing) {
         case TIGHT:
           return 0.90f;

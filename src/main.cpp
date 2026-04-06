@@ -86,22 +86,26 @@ EpdFont engrish12RegularFont(&engrish_12_regular);
 EpdFont engrish12BoldFont(&engrish_12_bold);
 EpdFont engrish12ItalicFont(&engrish_12_italic);
 EpdFont engrish12BoldItalicFont(&engrish_12_bolditalic);
-EpdFontFamily engrish12FontFamily(&engrish12RegularFont, &engrish12BoldFont, &engrish12ItalicFont, &engrish12BoldItalicFont);
+EpdFontFamily engrish12FontFamily(&engrish12RegularFont, &engrish12BoldFont, &engrish12ItalicFont,
+                                  &engrish12BoldItalicFont);
 EpdFont engrish14RegularFont(&engrish_14_regular);
 EpdFont engrish14BoldFont(&engrish_14_bold);
 EpdFont engrish14ItalicFont(&engrish_14_italic);
 EpdFont engrish14BoldItalicFont(&engrish_14_bolditalic);
-EpdFontFamily engrish14FontFamily(&engrish14RegularFont, &engrish14BoldFont, &engrish14ItalicFont, &engrish14BoldItalicFont);
+EpdFontFamily engrish14FontFamily(&engrish14RegularFont, &engrish14BoldFont, &engrish14ItalicFont,
+                                  &engrish14BoldItalicFont);
 EpdFont engrish16RegularFont(&engrish_16_regular);
 EpdFont engrish16BoldFont(&engrish_16_bold);
 EpdFont engrish16ItalicFont(&engrish_16_italic);
 EpdFont engrish16BoldItalicFont(&engrish_16_bolditalic);
-EpdFontFamily engrish16FontFamily(&engrish16RegularFont, &engrish16BoldFont, &engrish16ItalicFont, &engrish16BoldItalicFont);
+EpdFontFamily engrish16FontFamily(&engrish16RegularFont, &engrish16BoldFont, &engrish16ItalicFont,
+                                  &engrish16BoldItalicFont);
 EpdFont engrish18RegularFont(&engrish_18_regular);
 EpdFont engrish18BoldFont(&engrish_18_bold);
 EpdFont engrish18ItalicFont(&engrish_18_italic);
 EpdFont engrish18BoldItalicFont(&engrish_18_bolditalic);
-EpdFontFamily engrish18FontFamily(&engrish18RegularFont, &engrish18BoldFont, &engrish18ItalicFont, &engrish18BoldItalicFont);
+EpdFontFamily engrish18FontFamily(&engrish18RegularFont, &engrish18BoldFont, &engrish18ItalicFont,
+                                  &engrish18BoldItalicFont);
 #endif  // OMIT_FONTS
 
 EpdFont smallFont(&notosans_8_regular);

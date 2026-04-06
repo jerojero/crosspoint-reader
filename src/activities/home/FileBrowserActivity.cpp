@@ -8,8 +8,8 @@
 
 #include <algorithm>
 
-#include "../util/ConfirmationActivity.h"
 #include "../../util/ReadingStatus.h"
+#include "../util/ConfirmationActivity.h"
 #include "BookInfoActivity.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -287,8 +287,7 @@ void FileBrowserActivity::render(RenderLock&&) {
         [this](int index) {
           std::string name = getFileName(files[index]);
           if (files[index].back() != '/' && FsHelpers::hasEpubExtension(files[index])) {
-            const std::string fullPath =
-                (basepath == "/") ? ("/" + files[index]) : (basepath + "/" + files[index]);
+            const std::string fullPath = (basepath == "/") ? ("/" + files[index]) : (basepath + "/" + files[index]);
             auto status = getReadingStatus(fullPath);
             if (status == ReadingStatus::Finished) {
               name = "[\xE2\x88\x9A] " + name;

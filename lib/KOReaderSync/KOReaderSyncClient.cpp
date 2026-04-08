@@ -46,10 +46,9 @@ void beginRequest(const char* operation) {
 constexpr char DEVICE_NAME[] = "CrossPoint";
 constexpr char DEVICE_ID[] = "crosspoint-reader";
 
-// Use small HTTP/TLS buffers to reduce peak handshake memory on ESP32-C3.
-// Payloads are tiny JSON, so throughput impact is minimal while avoiding
-// large transient allocations from default client buffer sizes.
-constexpr int HTTP_BUF_SIZE = 1024;
+// HTTP/TLS buffer size. kmn-custom uses 2048 and sometimes succeeds;
+// smaller buffers may cause more internal allocator fragmentation.
+constexpr int HTTP_BUF_SIZE = 2048;
 // Keep strict thresholding here. A small tolerance caused repeated handshake
 // attempts in borderline-fragmented states that still failed in mbedTLS.
 constexpr unsigned TLS_CONTIG_HEAP_TOLERANCE = 0;
@@ -139,33 +138,16 @@ std::string base64Encode(const std::string& input) {
   return out;
 }
 
-// Verify there is enough contiguous heap to attempt a TLS handshake. mbedTLS needs a
-// large contiguous block during the handshake (~24-32 KB depending on cert chain depth).
-// Total free heap can mislead because fragmentation leaves no single block big enough,
-// which is precisely the scenario after recent PNG/JPG decode activity. Returns true if
-// we should proceed; false means caller must abort with NETWORK_ERROR — in which case
-// lastFailureDetail() will report the heap shortage instead of attempting a doomed handshake.
+// Log heap state before TLS but don't block based on main heap measurements.
+// Reason: CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC=y means mbedTLS uses a separate internal
+// memory pool, not the main heap. Checking main heap contiguous block is meaningless
+// for predicting TLS success — let mbedTLS internal allocator decide.
 bool checkHeapForTls() {
-  const bool hasReusableSession = g_keepSessionOpen && g_sessionClient != nullptr;
-  const bool isUpload =
-      (KOReaderSyncClient::lastOperation && strcmp(KOReaderSyncClient::lastOperation, "update progress") == 0);
-  const unsigned requiredContig = KOReaderSyncClient::MIN_CONTIG_HEAP_FOR_TLS;
-
-  // Upload can often reuse the already-established GET connection. In that case
-  // a full handshake allocation is typically unnecessary, so avoid failing fast
-  // on contiguous-heap threshold and let the HTTP client attempt reuse.
-  if (isUpload && hasReusableSession) {
-    return true;
-  }
-
-  // beginRequest() already populated lastContigHeapAtFailure for the diagnostic path.
-  if (KOReaderSyncClient::lastContigHeapAtFailure + TLS_CONTIG_HEAP_TOLERANCE < requiredContig) {
-    LOG_ERR("KOSync", "Insufficient contiguous heap for TLS: %u available, %u required",
-            KOReaderSyncClient::lastContigHeapAtFailure, requiredContig);
-    // Synthesize an esp_err_t-shaped value so the diagnostic detail string is uniform.
-    KOReaderSyncClient::lastEspError = ESP_ERR_NO_MEM;
-    return false;
-  }
+  KOReaderSyncClient::lastHeapAtFailure = ESP.getFreeHeap();
+  KOReaderSyncClient::lastContigHeapAtFailure = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_DEFAULT);
+  LOG_DBG("KOSync", "Heap before TLS: free=%u contig=%u",
+          KOReaderSyncClient::lastHeapAtFailure,
+          KOReaderSyncClient::lastContigHeapAtFailure);
   return true;
 }
 
@@ -246,8 +228,11 @@ esp_http_client_handle_t createClient(const char* url, ResponseBuffer* buf,
 }  // namespace
 
 void KOReaderSyncClient::beginPersistentSession() {
-  g_keepSessionOpen = true;
-  clearResponseBuffer(&g_sessionResponseBuf);
+  // Disabled to match kmn-custom behavior - each request creates fresh client
+  // Session persistence was added to try to reuse TLS connections but may
+  // affect internal allocator state. Testing without it.
+  // g_keepSessionOpen = true;
+  // clearResponseBuffer(&g_sessionResponseBuf);
 }
 
 void KOReaderSyncClient::endPersistentSession() {

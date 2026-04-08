@@ -24,14 +24,18 @@ class EpubReaderMenuActivity final : public Activity {
     GO_HOME,
     PULL_REMOTE,
     PUSH_LOCAL,
-    DELETE_CACHE
+    DELETE_CACHE,
+    LOOKUP,
+    LOOKUP_HISTORY,
+    SET_BOOK_DICTIONARY
   };
 
   explicit EpubReaderMenuActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& title,
                                   const int currentPage, const int totalPages, const int bookProgressPercent,
                                   const uint8_t currentOrientation, const bool hasFootnotes,
                                   const int8_t initialEmbeddedStyleOverride,
-                                  const int8_t initialImageRenderingOverride);
+                                  const int8_t initialImageRenderingOverride, const bool hasDictionary = false,
+                                  std::string activeDictName = "");
 
   void onEnter() override;
   void onExit() override;
@@ -44,7 +48,7 @@ class EpubReaderMenuActivity final : public Activity {
     StrId labelId;
   };
 
-  static std::vector<MenuItem> buildMenuItems(bool hasFootnotes);
+  static std::vector<MenuItem> buildMenuItems(bool hasFootnotes, bool hasDictionary);
 
   // Fixed menu layout
   const std::vector<MenuItem> menuItems;
@@ -65,4 +69,5 @@ class EpubReaderMenuActivity final : public Activity {
   int currentPage = 0;
   int totalPages = 0;
   int bookProgressPercent = 0;
+  std::string activeDictName;
 };

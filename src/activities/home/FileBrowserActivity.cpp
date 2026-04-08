@@ -8,6 +8,7 @@
 
 #include <algorithm>
 
+#include "../../util/ReadingStatus.h"
 #include "../util/ConfirmationActivity.h"
 #include "BookInfoActivity.h"
 #include "CrossPointSettings.h"
@@ -288,8 +289,20 @@ void FileBrowserActivity::render(RenderLock&&) {
   } else {
     GUI.drawList(
         renderer, Rect{contentRect.x, contentTop, contentRect.width, contentHeight}, files.size(), selectorIndex,
-        [this](int index) { return getFileName(files[index]); }, nullptr,
-        [this](int index) { return UITheme::getFileIcon(files[index]); });
+        [this](int index) {
+          std::string name = getFileName(files[index]);
+          if (files[index].back() != '/' && FsHelpers::hasEpubExtension(files[index])) {
+            const std::string fullPath = (basepath == "/") ? ("/" + files[index]) : (basepath + "/" + files[index]);
+            auto status = getReadingStatus(fullPath);
+            if (status == ReadingStatus::Finished) {
+              name = "[\xE2\x88\x9A] " + name;
+            } else if (status == ReadingStatus::InProgress) {
+              name = "[~] " + name;
+            }
+          }
+          return name;
+        },
+        nullptr, [this](int index) { return UITheme::getFileIcon(files[index]); });
   }
 
   // Side buttons (Up/Down) navigate; show their hints on the side

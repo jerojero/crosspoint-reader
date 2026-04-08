@@ -22,6 +22,7 @@ enum class SettingAction {
   ClearCache,
   CheckForUpdates,
   Language,
+  Dictionary,
   SystemInfo,
   DetectTimezone,
   SyncTime,

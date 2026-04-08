@@ -227,18 +227,18 @@ bool CrossPointSettings::loadFromBinaryFile() {
 
 float CrossPointSettings::getReaderLineCompression() const {
   switch (fontFamily) {
-    case BOOKERLY:
+    case NOTOSANS:
     default:
       switch (lineSpacing) {
         case TIGHT:
-          return 0.95f;
+          return 0.90f;
         case NORMAL:
         default:
-          return 1.0f;
+          return 0.95f;
         case WIDE:
-          return 1.1f;
+          return 1.0f;
       }
-    case NOTOSANS:
+    case LEXICA:
       switch (lineSpacing) {
         case TIGHT:
           return 0.90f;
@@ -248,15 +248,17 @@ float CrossPointSettings::getReaderLineCompression() const {
         case WIDE:
           return 1.0f;
       }
-    case OPENDYSLEXIC:
+    case ENGRISH:
+      // Engrish advanceY is ~3x larger than other fonts at the same point size;
+      // scale down to match NotoSans-like line spacing.
       switch (lineSpacing) {
         case TIGHT:
-          return 0.90f;
+          return 0.31f;
         case NORMAL:
         default:
-          return 0.95f;
+          return 0.33f;
         case WIDE:
-          return 1.0f;
+          return 0.35f;
       }
   }
 }
@@ -293,22 +295,99 @@ int CrossPointSettings::getRefreshFrequency() const {
   }
 }
 
-int CrossPointSettings::getReaderFontId() const {
-  switch (fontFamily) {
-    case BOOKERLY:
+int CrossPointSettings::getDefinitionFontId() const {
+  // Resolve effective family and size (GLOBAL = fall back to reader setting)
+  const FONT_FAMILY effFamily = (dictionaryFontFamily == DICT_FONT_GLOBAL)
+                                    ? static_cast<FONT_FAMILY>(fontFamily)
+                                    : static_cast<FONT_FAMILY>(dictionaryFontFamily - 1);
+  const FONT_SIZE effSize = (dictionaryFontSize == DICT_SIZE_GLOBAL) ? static_cast<FONT_SIZE>(fontSize)
+                                                                     : static_cast<FONT_SIZE>(dictionaryFontSize - 1);
+  switch (effFamily) {
+    case NOTOSANS:
     default:
-      switch (fontSize) {
+      switch (effSize) {
         case SMALL:
-          return BOOKERLY_12_FONT_ID;
+          return NOTOSANS_12_FONT_ID;
         case MEDIUM:
         default:
-          return BOOKERLY_14_FONT_ID;
+          return NOTOSANS_14_FONT_ID;
         case LARGE:
-          return BOOKERLY_16_FONT_ID;
+          return NOTOSANS_16_FONT_ID;
         case EXTRA_LARGE:
-          return BOOKERLY_18_FONT_ID;
+          return NOTOSANS_18_FONT_ID;
       }
+    case LEXICA:
+      switch (effSize) {
+        case SMALL:
+          return LEXICA_12_FONT_ID;
+        case MEDIUM:
+        default:
+          return LEXICA_14_FONT_ID;
+        case LARGE:
+          return LEXICA_16_FONT_ID;
+        case EXTRA_LARGE:
+          return LEXICA_18_FONT_ID;
+      }
+    case ENGRISH:
+      switch (effSize) {
+        case SMALL:
+          return ENGRISH_12_FONT_ID;
+        case MEDIUM:
+        default:
+          return ENGRISH_14_FONT_ID;
+        case LARGE:
+          return ENGRISH_16_FONT_ID;
+        case EXTRA_LARGE:
+          return ENGRISH_18_FONT_ID;
+      }
+  }
+}
+
+float CrossPointSettings::getDefinitionLineCompression() const {
+  const FONT_FAMILY effFamily = (dictionaryFontFamily == DICT_FONT_GLOBAL)
+                                    ? static_cast<FONT_FAMILY>(fontFamily)
+                                    : static_cast<FONT_FAMILY>(dictionaryFontFamily - 1);
+  switch (effFamily) {
     case NOTOSANS:
+    default:
+      switch (lineSpacing) {
+        case TIGHT:
+          return 0.90f;
+        case NORMAL:
+        default:
+          return 0.95f;
+        case WIDE:
+          return 1.0f;
+      }
+    case LEXICA:
+      switch (lineSpacing) {
+        case TIGHT:
+          return 0.90f;
+        case NORMAL:
+        default:
+          return 0.95f;
+        case WIDE:
+          return 1.0f;
+      }
+    case ENGRISH:
+      // Engrish advanceY is ~3x larger than other fonts at the same point size;
+      // scale down to match NotoSans-like line spacing.
+      switch (lineSpacing) {
+        case TIGHT:
+          return 0.31f;
+        case NORMAL:
+        default:
+          return 0.33f;
+        case WIDE:
+          return 0.35f;
+      }
+  }
+}
+
+int CrossPointSettings::getReaderFontId() const {
+  switch (fontFamily) {
+    case NOTOSANS:
+    default:
       switch (fontSize) {
         case SMALL:
           return NOTOSANS_12_FONT_ID;
@@ -320,17 +399,29 @@ int CrossPointSettings::getReaderFontId() const {
         case EXTRA_LARGE:
           return NOTOSANS_18_FONT_ID;
       }
-    case OPENDYSLEXIC:
+    case LEXICA:
       switch (fontSize) {
         case SMALL:
-          return OPENDYSLEXIC_8_FONT_ID;
+          return LEXICA_12_FONT_ID;
         case MEDIUM:
         default:
-          return OPENDYSLEXIC_10_FONT_ID;
+          return LEXICA_14_FONT_ID;
         case LARGE:
-          return OPENDYSLEXIC_12_FONT_ID;
+          return LEXICA_16_FONT_ID;
         case EXTRA_LARGE:
-          return OPENDYSLEXIC_14_FONT_ID;
+          return LEXICA_18_FONT_ID;
+      }
+    case ENGRISH:
+      switch (fontSize) {
+        case SMALL:
+          return ENGRISH_12_FONT_ID;
+        case MEDIUM:
+        default:
+          return ENGRISH_14_FONT_ID;
+        case LARGE:
+          return ENGRISH_16_FONT_ID;
+        case EXTRA_LARGE:
+          return ENGRISH_18_FONT_ID;
       }
   }
 }

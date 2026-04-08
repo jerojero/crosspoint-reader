@@ -7,6 +7,7 @@
 
 #include <algorithm>
 
+#include "../../util/ReadingStatus.h"
 #include "../util/ConfirmationActivity.h"
 #include "BookInfoActivity.h"
 #include "MappedInputManager.h"
@@ -19,12 +20,18 @@ void RecentBooksActivity::loadRecentBooks() {
   const auto& books = RECENT_BOOKS.getBooks();
   recentBooks.reserve(books.size());
 
+  std::vector<std::string> missing;
   for (const auto& book : books) {
-    // Skip if file no longer exists
     if (!Storage.exists(book.path.c_str())) {
+      missing.push_back(book.path);
       continue;
     }
     recentBooks.push_back(book);
+  }
+
+  // Remove missing books from the store so they don't waste slots
+  for (const auto& path : missing) {
+    RECENT_BOOKS.removeBook(path);
   }
 }
 
@@ -136,7 +143,18 @@ void RecentBooksActivity::render(RenderLock&&) {
   } else {
     GUI.drawList(
         renderer, Rect{contentRect.x, contentTop, contentRect.width, contentHeight}, recentBooks.size(), selectorIndex,
-        [this](int index) { return recentBooks[index].title; },
+        [this](int index) {
+          std::string title = recentBooks[index].title;
+          if (FsHelpers::hasEpubExtension(recentBooks[index].path)) {
+            auto status = getReadingStatus(recentBooks[index].path);
+            if (status == ReadingStatus::Finished) {
+              title = "[\xE2\x88\x9A] " + title;
+            } else if (status == ReadingStatus::InProgress) {
+              title = "[~] " + title;
+            }
+          }
+          return title;
+        },
         [this](int index) {
           const auto& book = recentBooks[index];
           if (!book.author.empty() && !book.series.empty()) return book.author + "\n" + book.series;

@@ -94,9 +94,25 @@ class CrossPointSettings {
   enum SIDE_BUTTON_LAYOUT { PREV_NEXT = 0, NEXT_PREV = 1, SIDE_BUTTON_LAYOUT_COUNT };
 
   // Font family options
-  enum FONT_FAMILY { BOOKERLY = 0, NOTOSANS = 1, OPENDYSLEXIC = 2, FONT_FAMILY_COUNT };
+  enum FONT_FAMILY { NOTOSANS = 0, LEXICA = 1, ENGRISH = 2, FONT_FAMILY_COUNT };
   // Font size options
   enum FONT_SIZE { SMALL = 0, MEDIUM = 1, LARGE = 2, EXTRA_LARGE = 3, FONT_SIZE_COUNT };
+  // Definition viewer font overrides (0 = follow reader setting)
+  enum DICT_FONT_FAMILY {
+    DICT_FONT_GLOBAL = 0,
+    DICT_NOTOSANS = 1,
+    DICT_LEXICA = 2,
+    DICT_ENGRISH = 3,
+    DICT_FONT_FAMILY_COUNT
+  };
+  enum DICT_FONT_SIZE {
+    DICT_SIZE_GLOBAL = 0,
+    DICT_SMALL = 1,
+    DICT_MEDIUM = 2,
+    DICT_LARGE = 3,
+    DICT_EXTRA_LARGE = 4,
+    DICT_FONT_SIZE_COUNT
+  };
   enum LINE_COMPRESSION { TIGHT = 0, NORMAL = 1, WIDE = 2, LINE_COMPRESSION_COUNT };
   enum PARAGRAPH_ALIGNMENT {
     JUSTIFIED = 0,
@@ -206,10 +222,13 @@ class CrossPointSettings {
   uint8_t frontButtonLeft = FRONT_HW_LEFT;
   uint8_t frontButtonRight = FRONT_HW_RIGHT;
   // Reader font settings
-  uint8_t fontFamily = BOOKERLY;
+  uint8_t fontFamily = NOTOSANS;
   uint8_t fontSize = MEDIUM;
   uint8_t lineSpacing = NORMAL;
   uint8_t paragraphAlignment = JUSTIFIED;
+  // Definition viewer font overrides (0 = follow reader setting)
+  uint8_t dictionaryFontFamily = DICT_FONT_GLOBAL;
+  uint8_t dictionaryFontSize = DICT_SIZE_GLOBAL;
   // Auto-sleep timeout setting (default 10 minutes)
   uint8_t sleepTimeout = SLEEP_10_MIN;
   // E-ink refresh frequency (default 15 pages)
@@ -238,6 +257,13 @@ class CrossPointSettings {
   uint8_t showFileExtensions = 0;
   // Image rendering mode in EPUB reader
   uint8_t imageRendering = IMAGES_DISPLAY;
+  // Lookup history entry cap (direct value)
+  static constexpr uint8_t HIST_CAP_MIN = 25;
+  static constexpr uint8_t HIST_CAP_MAX = 225;
+  static constexpr uint8_t HIST_CAP_STEP = 25;
+  static constexpr uint8_t HIST_CAP_DEFAULT = 100;
+  uint8_t lookupHistoryCap = HIST_CAP_DEFAULT;
+  uint8_t holdToLookup = 0;
   // Dithering mode for decoded images (EPUB/JPG/PNG)
   uint8_t imageDithering = IMAGE_DITHER_BAYER;
   // Enable synthetic TOC fallback for malformed/sparse TOC books (1 = enabled, 0 = disabled)
@@ -261,6 +287,9 @@ class CrossPointSettings {
     return (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) ? 10 : 400;
   }
   int getReaderFontId() const;
+  int getDefinitionFontId() const;
+  float getDefinitionLineCompression() const;
+  int getLookupHistoryCapValue() const { return lookupHistoryCap; }
 
   // If count_only is true, returns the number of settings items that would be written.
   uint8_t writeSettings(FsFile& file, bool count_only = false) const;

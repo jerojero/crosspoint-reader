@@ -8,7 +8,9 @@
 #include <cstring>
 #include <iterator>
 
-// Static member definitions
+// Static word buffer: 256 bytes BSS, justified to avoid 512-byte stack peak
+// when Dictionary lookup functions are called from nested contexts (e.g.,
+// locate() → wordAtOrdinal()). Single-threaded access makes this safe.
 char Dictionary::wordBuf[256] = "";
 
 namespace {

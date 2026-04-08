@@ -177,9 +177,10 @@ void setupDisplayAndFonts() {
 
 void setup() {
   HalSystem::begin();
+  gpio_deep_sleep_hold_dis();  // Release deep sleep GPIO hold state BEFORE GPIO init — holds
+                               // survive software resets (USB flash) when keepClockAlive is used
   gpio.begin();
   powerManager.begin();
-  gpio_deep_sleep_hold_dis();  // Release deep sleep GPIO hold state from previous sleep cycle
 
 #ifdef ENABLE_SERIAL_LOG
   if (gpio.isUsbConnected()) {

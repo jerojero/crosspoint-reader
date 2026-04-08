@@ -104,8 +104,9 @@ void DictPrepareActivity::onEnter() {
 void DictPrepareActivity::detectSteps() {
   stepCount = 0;
 
-  // Single buffer reused for all path checks — made static to keep it off the stack.
-  static char pathBuf[520];
+  // Stack buffer for path construction - safe since detectSteps() is non-recursive
+  // and called only once per activity lifecycle during onEnter()
+  char pathBuf[520];
 
   snprintf(pathBuf, sizeof(pathBuf), "%s.dict", folderPath.c_str());
   const bool dictExists = Storage.exists(pathBuf);

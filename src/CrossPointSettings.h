@@ -153,6 +153,27 @@ class CrossPointSettings {
   // Image rendering in EPUB reader
   enum IMAGE_RENDERING { IMAGES_DISPLAY = 0, IMAGES_PLACEHOLDER = 1, IMAGES_SUPPRESS = 2, IMAGE_RENDERING_COUNT };
 
+  // Timezone options (POSIX TZ rules for DST support)
+  enum TIMEZONE {
+    TZ_UTC = 0,
+    TZ_CET = 1,
+    TZ_EET = 2,
+    TZ_MSK = 3,
+    TZ_UTC_PLUS4 = 4,
+    TZ_IST = 5,
+    TZ_UTC_PLUS7 = 6,
+    TZ_UTC_PLUS8 = 7,
+    TZ_UTC_PLUS9 = 8,
+    TZ_AEST = 9,
+    TZ_NZST = 10,
+    TZ_UTC_MINUS3 = 11,
+    TZ_EST = 12,
+    TZ_CST = 13,
+    TZ_MST = 14,
+    TZ_PST = 15,
+    TIMEZONE_COUNT
+  };
+
   // Sleep screen settings
   uint8_t sleepScreen = DARK;
   // Sleep screen cover mode settings
@@ -225,6 +246,13 @@ class CrossPointSettings {
   static constexpr uint8_t HIST_CAP_DEFAULT = 100;
   uint8_t lookupHistoryCap = HIST_CAP_DEFAULT;
   uint8_t holdToLookup = 0;
+
+  // Clock settings
+  uint8_t statusBarClock = 0;    // Show clock in status bar (0 = hide, 1 = show)
+  uint8_t clockFormat12h = 0;    // Clock format: 0 = 24h (14:00), 1 = 12h (2:00pm)
+  uint8_t timeZone = TZ_UTC;     // Timezone selection (applies POSIX TZ rules for DST)
+  uint8_t useClock = 0;          // Enable clock feature
+  uint8_t rtcDuringSleep = 1;    // Keep RTC running during sleep (0 = off, 1 = on; increases ~3-4mA)
 
   ~CrossPointSettings() = default;
 

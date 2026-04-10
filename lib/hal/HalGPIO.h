@@ -71,6 +71,10 @@ class HalGPIO {
   bool wasAnyReleased() const;
   unsigned long getHeldTime() const;
 
+  // Wait for power button to be stably released (200ms stable HIGH)
+  // Uses raw pin instead of debounced state to handle mechanical switch bounce
+  void waitForStablePowerRelease();
+
   // Setup wake up GPIO and enter deep sleep
   void startDeepSleep();
 

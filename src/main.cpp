@@ -4,6 +4,7 @@
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
+#include <HalClock.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
@@ -181,6 +182,9 @@ void waitForPowerRelease() {
 void enterDeepSleep() {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  // RTC stays alive during sleep only if clock is enabled AND rtcDuringSleep is on
+  const bool keepRtcAlive = SETTINGS.useClock && SETTINGS.rtcDuringSleep;
+  HalClock::saveBeforeSleep(keepRtcAlive);
   APP_STATE.saveToFile();
 
   activityManager.goToSleep();
@@ -188,7 +192,7 @@ void enterDeepSleep() {
   display.deepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
 
-  powerManager.startDeepSleep(gpio);
+  powerManager.startDeepSleep(gpio, keepRtcAlive);
 }
 
 void setupDisplayAndFonts() {
@@ -263,6 +267,7 @@ void setup() {
     SETTINGS.lookupHistoryCap = CrossPointSettings::HIST_CAP_DEFAULT;
   }
   I18N.loadSettings();
+  HalClock::applyTimezone(SETTINGS.timeZone);
   // Validate the stored dictionary path still exists on the SD card.
   Dictionary::isValidDictionary();
   KOREADER_STORE.loadFromFile();
@@ -296,6 +301,7 @@ void setup() {
   activityManager.goToBoot();
 
   APP_STATE.loadFromFile();
+  HalClock::restore();
   RECENT_BOOKS.loadFromFile();
 
   // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
@@ -322,6 +328,7 @@ void loop() {
   static unsigned long lastMemPrint = 0;
 
   gpio.update();
+  HalClock::updatePeriodic();
 
   renderer.setFadingFix(SETTINGS.fadingFix);
 

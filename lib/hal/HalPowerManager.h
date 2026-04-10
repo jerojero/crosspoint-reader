@@ -39,7 +39,9 @@ class HalPowerManager {
 
   // Setup wake up GPIO and enter deep sleep
   // Should be called inside main loop() to handle the currentLockMode
-  void startDeepSleep(HalGPIO& gpio) const;
+  // When keepClockAlive is true, GPIO13 stays HIGH so the LP timer keeps running
+  // during sleep (allows HalClock to track elapsed time). Increases sleep current by ~3-4mA.
+  void startDeepSleep(HalGPIO& gpio, bool keepClockAlive = false) const;
 
   // Get battery percentage (range 0-100)
   uint16_t getBatteryPercentage() const;

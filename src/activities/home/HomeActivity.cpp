@@ -15,6 +15,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
+#include "activities/settings/SyncTimeActivity.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -26,6 +27,9 @@ int HomeActivity::getMenuItemCount() const {
   }
   if (hasOpdsUrl) {
     count++;
+  }
+  if (SETTINGS.useClock) {
+    count++;  // Time Sync option when clock is enabled
   }
   return count;
 }
@@ -192,6 +196,7 @@ void HomeActivity::loop() {
     const int recentsIdx = idx++;
     const int opdsLibraryIdx = hasOpdsUrl ? idx++ : -1;
     const int fileTransferIdx = idx++;
+    const int timeSyncIdx = SETTINGS.useClock ? idx++ : -1;
     const int settingsIdx = idx;
 
     if (selectorIndex < recentBooks.size()) {
@@ -204,6 +209,8 @@ void HomeActivity::loop() {
       onOpdsBrowserOpen();
     } else if (menuSelectedIndex == fileTransferIdx) {
       onFileTransferOpen();
+    } else if (menuSelectedIndex == timeSyncIdx) {
+      onTimeSyncOpen();
     } else if (menuSelectedIndex == settingsIdx) {
       onSettingsOpen();
     }
@@ -233,6 +240,12 @@ void HomeActivity::render(RenderLock&&) {
     // Insert OPDS Browser after File Browser
     menuItems.insert(menuItems.begin() + 2, tr(STR_OPDS_BROWSER));
     menuIcons.insert(menuIcons.begin() + 2, Library);
+  }
+
+  if (SETTINGS.useClock) {
+    // Insert Time Sync before Settings (last item)
+    menuItems.insert(menuItems.end() - 1, tr(STR_SYNC_TIME));
+    menuIcons.insert(menuIcons.end() - 1, Sync);
   }
 
   GUI.drawButtonMenu(
@@ -269,3 +282,8 @@ void HomeActivity::onSettingsOpen() { activityManager.goToSettings(); }
 void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
 
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
+
+void HomeActivity::onTimeSyncOpen() {
+  startActivityForResult(std::make_unique<SyncTimeActivity>(renderer, mappedInput),
+                         [](const ActivityResult&) { SETTINGS.saveToFile(); });
+}

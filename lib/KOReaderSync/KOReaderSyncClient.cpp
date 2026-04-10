@@ -1,25 +1,66 @@
 #include "KOReaderSyncClient.h"
 
+#include <Arduino.h>
 #include <ArduinoJson.h>
 #include <Logging.h>
+#include <WiFi.h>
 #include <esp_crt_bundle.h>
+#include <esp_err.h>
+#include <esp_heap_caps.h>
 #include <esp_http_client.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
 #include <ctime>
 
 #include "KOReaderCredentialStore.h"
 
 int KOReaderSyncClient::lastHttpCode = 0;
+int KOReaderSyncClient::lastEspError = 0;
+unsigned KOReaderSyncClient::lastHeapAtFailure = 0;
+unsigned KOReaderSyncClient::lastContigHeapAtFailure = 0;
+const char* KOReaderSyncClient::lastOperation = "";
 
 namespace {
+bool g_keepSessionOpen = false;
+esp_http_client_handle_t g_sessionClient = nullptr;
+
+// Static buffer for the detail string returned by lastFailureDetail() — sized to fit
+// the longest expected message including esp_err name (~32 chars), opcode (~10), heap
+// numbers, and HTTP status. Single-threaded sync flow makes static safe.
+char g_failureDetailBuf[160] = {0};
+
+// Reset the static diagnostic state at the start of each request and capture pre-flight
+// heap so failure reporting always reflects what was available when the request started.
+void beginRequest(const char* operation) {
+  KOReaderSyncClient::lastOperation = operation;
+  KOReaderSyncClient::lastEspError = 0;
+  KOReaderSyncClient::lastHttpCode = 0;
+  KOReaderSyncClient::lastHeapAtFailure = ESP.getFreeHeap();
+  KOReaderSyncClient::lastContigHeapAtFailure = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_DEFAULT);
+}
+
 // Device identifier for CrossPoint reader
 constexpr char DEVICE_NAME[] = "CrossPoint";
 constexpr char DEVICE_ID[] = "crosspoint-reader";
 
-// Small TLS buffers to fit in ESP32-C3's limited heap (~46KB free after WiFi).
-// KOSync payloads are tiny JSON (<1KB), so 2KB buffers are sufficient.
-// Default 16KB buffers cause OOM during TLS handshake.
+// HTTP/TLS buffer size. kmn-custom uses 2048 and sometimes succeeds;
+// smaller buffers may cause more internal allocator fragmentation.
 constexpr int HTTP_BUF_SIZE = 2048;
+// Keep strict thresholding here. A small tolerance caused repeated handshake
+// attempts in borderline-fragmented states that still failed in mbedTLS.
+constexpr unsigned TLS_CONTIG_HEAP_TOLERANCE = 0;
+
+// Captures radio/link state around failed connects.
+// Why: many field failures look like TLS errors but are actually weak WiFi.
+void logWifiSnapshot(const char* stage) {
+  const wl_status_t status = WiFi.status();
+  const int32_t rssi = WiFi.RSSI();
+  LOG_DBG("KOSync", "%s: wifi_status=%d rssi=%ld ip=%s", stage, static_cast<int>(status), static_cast<long>(rssi),
+          WiFi.localIP().toString().c_str());
+}
 
 // Response buffer for reading HTTP body
 struct ResponseBuffer {
@@ -38,6 +79,30 @@ struct ResponseBuffer {
     return true;
   }
 };
+
+ResponseBuffer g_sessionResponseBuf;
+
+void clearResponseBuffer(ResponseBuffer* buf) {
+  if (!buf) return;
+  if (buf->data) {
+    free(buf->data);
+    buf->data = nullptr;
+  }
+  buf->len = 0;
+  buf->capacity = 0;
+}
+
+void resetResponseBuffer(ResponseBuffer* buf) {
+  if (!buf) return;
+  buf->len = 0;
+  if (buf->data) {
+    buf->data[0] = '\0';
+  }
+}
+
+ResponseBuffer* effectiveResponseBuffer(ResponseBuffer* localBuf) {
+  return g_keepSessionOpen ? &g_sessionResponseBuf : localBuf;
+}
 
 // HTTP event handler to collect response body
 esp_err_t httpEventHandler(esp_http_client_event_t* evt) {
@@ -73,18 +138,73 @@ std::string base64Encode(const std::string& input) {
   return out;
 }
 
+// Log heap state before TLS but don't block based on main heap measurements.
+// Reason: CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC=y means mbedTLS uses a separate internal
+// memory pool, not the main heap. Checking main heap contiguous block is meaningless
+// for predicting TLS success — let mbedTLS internal allocator decide.
+bool checkHeapForTls() {
+  KOReaderSyncClient::lastHeapAtFailure = ESP.getFreeHeap();
+  KOReaderSyncClient::lastContigHeapAtFailure = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_DEFAULT);
+  LOG_DBG("KOSync", "Heap before TLS: free=%u contig=%u",
+          KOReaderSyncClient::lastHeapAtFailure,
+          KOReaderSyncClient::lastContigHeapAtFailure);
+  return true;
+}
+
+void refreshHeapSnapshot() {
+  KOReaderSyncClient::lastHeapAtFailure = ESP.getFreeHeap();
+  KOReaderSyncClient::lastContigHeapAtFailure = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_DEFAULT);
+}
+
+void logTlsAttemptPlan(const char* operation, int attempt) {
+  const bool isUpload = (operation && strcmp(operation, "update progress") == 0);
+  const bool hasReusableSession = g_keepSessionOpen && g_sessionClient != nullptr;
+  const unsigned requiredContig = (isUpload && hasReusableSession) ? KOReaderSyncClient::MIN_CONTIG_HEAP_FOR_TLS_UPLOAD
+                                                                   : KOReaderSyncClient::MIN_CONTIG_HEAP_FOR_TLS;
+
+  LOG_DBG("KOSync", "%s attempt %d: keep_session=%s reusable_session=%s tls_mode=%s heap=%u contig=%u need=%u",
+          operation ? operation : "request", attempt, g_keepSessionOpen ? "yes" : "no",
+          hasReusableSession ? "yes" : "no", (isUpload && hasReusableSession) ? "reuse" : "handshake",
+          KOReaderSyncClient::lastHeapAtFailure, KOReaderSyncClient::lastContigHeapAtFailure, requiredContig);
+}
+
+void resetSessionClientForRetry() {
+  if (g_sessionClient) {
+    esp_http_client_cleanup(g_sessionClient);
+    g_sessionClient = nullptr;
+  }
+}
+
 // Create configured esp_http_client with small TLS buffers
 esp_http_client_handle_t createClient(const char* url, ResponseBuffer* buf,
                                       esp_http_client_method_t method = HTTP_METHOD_GET) {
+  ResponseBuffer* activeBuf = effectiveResponseBuffer(buf);
+
+  if (g_keepSessionOpen && g_sessionClient) {
+    esp_http_client_set_url(g_sessionClient, url);
+    esp_http_client_set_method(g_sessionClient, method);
+
+    // KOSync auth headers
+    esp_http_client_set_header(g_sessionClient, "Accept", "application/vnd.koreader.v1+json");
+    esp_http_client_set_header(g_sessionClient, "x-auth-user", KOREADER_STORE.getUsername().c_str());
+    esp_http_client_set_header(g_sessionClient, "x-auth-key", KOREADER_STORE.getMd5Password().c_str());
+
+    std::string credentials = KOREADER_STORE.getUsername() + ":" + KOREADER_STORE.getPassword();
+    std::string authHeader = "Basic " + base64Encode(credentials);
+    esp_http_client_set_header(g_sessionClient, "Authorization", authHeader.c_str());
+    return g_sessionClient;
+  }
+
   esp_http_client_config_t config = {};
   config.url = url;
   config.event_handler = httpEventHandler;
-  config.user_data = buf;
+  config.user_data = activeBuf;
   config.method = method;
   config.timeout_ms = 15000;
   config.buffer_size = HTTP_BUF_SIZE;
   config.buffer_size_tx = HTTP_BUF_SIZE;
   config.crt_bundle_attach = esp_crt_bundle_attach;
+  config.keep_alive_enable = g_keepSessionOpen;
 
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (!client) return nullptr;
@@ -99,9 +219,100 @@ esp_http_client_handle_t createClient(const char* url, ResponseBuffer* buf,
   std::string authHeader = "Basic " + base64Encode(credentials);
   esp_http_client_set_header(client, "Authorization", authHeader.c_str());
 
+  if (g_keepSessionOpen) {
+    g_sessionClient = client;
+  }
+
   return client;
 }
 }  // namespace
+
+void KOReaderSyncClient::beginPersistentSession() {
+  // Disabled to match kmn-custom behavior - each request creates fresh client
+  // Session persistence was added to try to reuse TLS connections but may
+  // affect internal allocator state. Testing without it.
+  // g_keepSessionOpen = true;
+  // clearResponseBuffer(&g_sessionResponseBuf);
+}
+
+void KOReaderSyncClient::endPersistentSession() {
+  g_keepSessionOpen = false;
+  if (g_sessionClient) {
+    esp_http_client_cleanup(g_sessionClient);
+    g_sessionClient = nullptr;
+  }
+  clearResponseBuffer(&g_sessionResponseBuf);
+}
+
+KOReaderSyncClient::Error KOReaderSyncClient::registerUser() {
+  if (!KOREADER_STORE.hasCredentials()) {
+    LOG_DBG("KOSync", "No credentials configured");
+    return NO_CREDENTIALS;
+  }
+
+  beginRequest("register");
+  if (!checkHeapForTls()) return NETWORK_ERROR;
+
+  std::string url = KOREADER_STORE.getBaseUrl() + "/users/create";
+  LOG_DBG("KOSync", "Registering user: %s (heap: %u, contig: %u)", url.c_str(), lastHeapAtFailure,
+          lastContigHeapAtFailure);
+
+  JsonDocument doc;
+  doc["username"] = KOREADER_STORE.getUsername();
+  doc["password"] = KOREADER_STORE.getMd5Password();
+  std::string body;
+  serializeJson(doc, body);
+
+  LOG_DBG("KOSync", "Register request body: <redacted credentials>");
+
+  ResponseBuffer buf;
+  ResponseBuffer* activeBuf = effectiveResponseBuffer(&buf);
+  resetResponseBuffer(activeBuf);
+  esp_http_client_handle_t client = createClient(url.c_str(), &buf, HTTP_METHOD_POST);
+  if (!client) {
+    lastEspError = ESP_ERR_NO_MEM;
+    return NETWORK_ERROR;
+  }
+
+  esp_http_client_set_header(client, "Content-Type", "application/json");
+  esp_http_client_set_post_field(client, body.c_str(), body.length());
+
+  esp_err_t err = esp_http_client_perform(client);
+  const int httpCode = esp_http_client_get_status_code(client);
+  lastHttpCode = httpCode;
+  lastEspError = err;
+  if (!g_keepSessionOpen) {
+    esp_http_client_cleanup(client);
+  }
+
+  LOG_DBG("KOSync", "Register response: %d (err: %s) | body: %s", httpCode, esp_err_to_name(err),
+          activeBuf->data ? activeBuf->data : "");
+
+  if (err != ESP_OK) {
+    return NETWORK_ERROR;
+  }
+
+  if (httpCode == 201) {
+    return OK;
+  } else if (httpCode == 200) {
+    // Some server implementations return 200 when the user already exists
+    return USER_EXISTS;
+  } else if (httpCode == 402) {
+    // Both "user already exists" (error 2002) and "registration disabled" (error 2005)
+    // return HTTP 402 on the original kosync server. Distinguish them by body text.
+    std::string lowerBody = activeBuf->data ? activeBuf->data : "";
+    std::transform(lowerBody.begin(), lowerBody.end(), lowerBody.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lowerBody.find("already") != std::string::npos) {
+      return USER_EXISTS;
+    }
+    return REGISTRATION_DISABLED;
+  } else if (httpCode == 409) {
+    // korrosync returns 409 for existing users
+    return USER_EXISTS;
+  }
+  return SERVER_ERROR;
+}
 
 KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
   if (!KOREADER_STORE.hasCredentials()) {
@@ -109,19 +320,31 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
     return NO_CREDENTIALS;
   }
 
+  beginRequest("auth");
+  if (!checkHeapForTls()) return NETWORK_ERROR;
+
   std::string url = KOREADER_STORE.getBaseUrl() + "/users/auth";
-  LOG_DBG("KOSync", "Authenticating: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
+  LOG_DBG("KOSync", "Authenticating: %s (heap: %u, contig: %u)", url.c_str(), lastHeapAtFailure,
+          lastContigHeapAtFailure);
 
   ResponseBuffer buf;
+  ResponseBuffer* activeBuf = effectiveResponseBuffer(&buf);
+  resetResponseBuffer(activeBuf);
   esp_http_client_handle_t client = createClient(url.c_str(), &buf);
-  if (!client) return NETWORK_ERROR;
+  if (!client) {
+    lastEspError = ESP_ERR_NO_MEM;
+    return NETWORK_ERROR;
+  }
 
   esp_err_t err = esp_http_client_perform(client);
   const int httpCode = esp_http_client_get_status_code(client);
   lastHttpCode = httpCode;
-  esp_http_client_cleanup(client);
+  lastEspError = err;
+  if (!g_keepSessionOpen) {
+    esp_http_client_cleanup(client);
+  }
 
-  LOG_DBG("KOSync", "Auth response: %d (err: %d)", httpCode, err);
+  LOG_DBG("KOSync", "Auth response: %d (err: %s)", httpCode, esp_err_to_name(err));
 
   if (err != ESP_OK) return NETWORK_ERROR;
   if (httpCode == 200) return OK;
@@ -136,29 +359,79 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
     return NO_CREDENTIALS;
   }
 
+  beginRequest("get progress");
+  if (!checkHeapForTls()) return NETWORK_ERROR;
+
   std::string url = KOREADER_STORE.getBaseUrl() + "/syncs/progress/" + documentHash;
-  LOG_DBG("KOSync", "Getting progress: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
+  LOG_DBG("KOSync", "Getting progress: %s (heap: %u, contig: %u)", url.c_str(), lastHeapAtFailure,
+          lastContigHeapAtFailure);
 
   ResponseBuffer buf;
-  esp_http_client_handle_t client = createClient(url.c_str(), &buf);
-  if (!client) return NETWORK_ERROR;
+  ResponseBuffer* activeBuf = effectiveResponseBuffer(&buf);
+  esp_err_t err = ESP_FAIL;
+  int httpCode = 0;
 
-  esp_err_t err = esp_http_client_perform(client);
-  const int httpCode = esp_http_client_get_status_code(client);
-  lastHttpCode = httpCode;
-  esp_http_client_cleanup(client);
+  for (int attempt = 1; attempt <= 2; attempt++) {
+    // Retry attempts can happen after memory churn from a failed handshake.
+    // Refresh heap snapshot each pass so preflight and diagnostics use current values.
+    refreshHeapSnapshot();
+    logTlsAttemptPlan("get progress", attempt);
+    if (!checkHeapForTls()) {
+      return NETWORK_ERROR;
+    }
 
-  LOG_DBG("KOSync", "Get progress response: %d (err: %d)", httpCode, err);
+    resetResponseBuffer(activeBuf);
+
+    esp_http_client_handle_t client = createClient(url.c_str(), &buf);
+    if (!client) {
+      lastEspError = ESP_ERR_NO_MEM;
+      return NETWORK_ERROR;
+    }
+
+    logWifiSnapshot("WiFi before getProgress");
+    err = esp_http_client_perform(client);
+    httpCode = esp_http_client_get_status_code(client);
+    lastHttpCode = httpCode;
+    lastEspError = err;
+    if (!g_keepSessionOpen) {
+      esp_http_client_cleanup(client);
+    }
+
+    LOG_DBG("KOSync", "Get progress response: %d (err: %s) [attempt %d]", httpCode, esp_err_to_name(err), attempt);
+
+    // Retry exactly once for connect-level failures only.
+    // Why: this recovers short AP/roaming hiccups without masking persistent
+    // TLS/auth/server errors that should be surfaced immediately.
+    if (err == ESP_OK || err != ESP_ERR_HTTP_CONNECT || attempt == 2) {
+      break;
+    }
+
+    // Failed connect can leave a persistent client handle in a bad state.
+    // Recreate it before retry so we don't repeat work on a stale transport.
+    resetSessionClientForRetry();
+
+    LOG_ERR("KOSync", "getProgress connect failed on attempt %d, retrying once", attempt);
+    logWifiSnapshot("WiFi before getProgress retry");
+    delay(400);
+  }
 
   if (err != ESP_OK) return NETWORK_ERROR;
 
-  if (httpCode == 200 && buf.data) {
+  if (httpCode == 200 && activeBuf->data) {
     JsonDocument doc;
-    const DeserializationError error = deserializeJson(doc, buf.data);
+    const DeserializationError error = deserializeJson(doc, activeBuf->data);
 
     if (error) {
       LOG_ERR("KOSync", "JSON parse failed: %s", error.c_str());
       return JSON_ERROR;
+    }
+
+    // kosync convention: no stored progress for the document is signalled by
+    // HTTP 200 with an empty body ("{}"), not by 404. Detect that here so the
+    // caller doesn't apply a zeroed-out position as if it were real progress.
+    if (doc["document"].isNull() || doc["progress"].isNull()) {
+      LOG_DBG("KOSync", "Empty progress payload — treating as not found");
+      return NOT_FOUND;
     }
 
     outProgress.document = documentHash;
@@ -183,8 +456,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
     return NO_CREDENTIALS;
   }
 
+  beginRequest("update progress");
+  if (!checkHeapForTls()) return NETWORK_ERROR;
+
   std::string url = KOREADER_STORE.getBaseUrl() + "/syncs/progress";
-  LOG_DBG("KOSync", "Updating progress: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
+  LOG_DBG("KOSync", "Updating progress: %s (heap: %u, contig: %u)", url.c_str(), lastHeapAtFailure,
+          lastContigHeapAtFailure);
 
   // Build JSON body
   JsonDocument doc;
@@ -200,23 +477,89 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
   LOG_DBG("KOSync", "Request body: %s", body.c_str());
 
   ResponseBuffer buf;
-  esp_http_client_handle_t client = createClient(url.c_str(), &buf, HTTP_METHOD_PUT);
-  if (!client) return NETWORK_ERROR;
+  ResponseBuffer* activeBuf = effectiveResponseBuffer(&buf);
+  esp_err_t err = ESP_FAIL;
+  int httpCode = 0;
 
-  esp_http_client_set_header(client, "Content-Type", "application/json");
-  esp_http_client_set_post_field(client, body.c_str(), body.length());
+  for (int attempt = 1; attempt <= 2; attempt++) {
+    // Retry attempts can happen after memory churn from a failed handshake.
+    // Refresh heap snapshot each pass so preflight and diagnostics use current values.
+    refreshHeapSnapshot();
+    logTlsAttemptPlan("update progress", attempt);
+    if (!checkHeapForTls()) {
+      return NETWORK_ERROR;
+    }
 
-  esp_err_t err = esp_http_client_perform(client);
-  const int httpCode = esp_http_client_get_status_code(client);
-  lastHttpCode = httpCode;
-  esp_http_client_cleanup(client);
+    resetResponseBuffer(activeBuf);
 
-  LOG_DBG("KOSync", "Update progress response: %d (err: %d)", httpCode, err);
+    esp_http_client_handle_t client = createClient(url.c_str(), &buf, HTTP_METHOD_PUT);
+    if (!client) {
+      lastEspError = ESP_ERR_NO_MEM;
+      return NETWORK_ERROR;
+    }
+
+    esp_http_client_set_header(client, "Content-Type", "application/json");
+    esp_http_client_set_post_field(client, body.c_str(), body.length());
+
+    logWifiSnapshot("WiFi before updateProgress");
+    err = esp_http_client_perform(client);
+    httpCode = esp_http_client_get_status_code(client);
+    lastHttpCode = httpCode;
+    lastEspError = err;
+    if (!g_keepSessionOpen) {
+      esp_http_client_cleanup(client);
+    }
+
+    LOG_DBG("KOSync", "Update progress response: %d (err: %s) [attempt %d]", httpCode, esp_err_to_name(err), attempt);
+
+    // Retry exactly once for connect-level failures only.
+    // Why: same policy as GET keeps behavior predictable across both endpoints.
+    if (err == ESP_OK || err != ESP_ERR_HTTP_CONNECT || attempt == 2) {
+      break;
+    }
+
+    // Failed connect can leave a persistent client handle in a bad state.
+    // Recreate it before retry so we don't repeat work on a stale transport.
+    resetSessionClientForRetry();
+
+    LOG_ERR("KOSync", "updateProgress connect failed on attempt %d, retrying once", attempt);
+    logWifiSnapshot("WiFi before updateProgress retry");
+    delay(400);
+  }
 
   if (err != ESP_OK) return NETWORK_ERROR;
   if (httpCode == 200 || httpCode == 202) return OK;
   if (httpCode == 401) return AUTH_FAILED;
   return SERVER_ERROR;
+}
+
+const char* KOReaderSyncClient::lastFailureDetail() {
+  const bool isUpload = (lastOperation && strcmp(lastOperation, "update progress") == 0);
+  const bool hasReusableSession = g_keepSessionOpen && g_sessionClient != nullptr;
+  const unsigned requiredContig =
+      (isUpload && hasReusableSession) ? MIN_CONTIG_HEAP_FOR_TLS_UPLOAD : MIN_CONTIG_HEAP_FOR_TLS;
+
+  // Heap-pressure case: surfaced when checkHeapForTls() refused before any TCP/TLS work happened.
+  if (lastEspError == ESP_ERR_NO_MEM && lastHttpCode == 0) {
+    snprintf(g_failureDetailBuf, sizeof(g_failureDetailBuf),
+             "%s: low memory (%u free, %u contig, need %u). Reboot device.", lastOperation, lastHeapAtFailure,
+             lastContigHeapAtFailure, requiredContig);
+    return g_failureDetailBuf;
+  }
+  // Network/TLS case: esp_http_client_perform() failed before getting a status code.
+  if (lastHttpCode == 0 && lastEspError != 0) {
+    snprintf(g_failureDetailBuf, sizeof(g_failureDetailBuf), "%s: %s (heap %u/%u contig)", lastOperation,
+             esp_err_to_name(lastEspError), lastHeapAtFailure, lastContigHeapAtFailure);
+    return g_failureDetailBuf;
+  }
+  // Server case: got an HTTP status the client didn't recognize as success.
+  if (lastHttpCode != 0) {
+    snprintf(g_failureDetailBuf, sizeof(g_failureDetailBuf), "%s: HTTP %d", lastOperation, lastHttpCode);
+    return g_failureDetailBuf;
+  }
+  // No prior request, or success.
+  g_failureDetailBuf[0] = '\0';
+  return g_failureDetailBuf;
 }
 
 const char* KOReaderSyncClient::errorString(Error error) {
@@ -235,6 +578,10 @@ const char* KOReaderSyncClient::errorString(Error error) {
       return "JSON parse error";
     case NOT_FOUND:
       return "No progress found";
+    case USER_EXISTS:
+      return "Username is already taken";
+    case REGISTRATION_DISABLED:
+      return "Registration is disabled on this server";
     default:
       return "Unknown error";
   }

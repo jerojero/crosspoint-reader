@@ -1,7 +1,5 @@
 #pragma once
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
-
+#include <memory>
 #include <string>
 
 #include "Dictionary.h"
@@ -9,6 +7,7 @@
 #include "WordSelectNavigator.h"
 
 class Activity;
+class DictLookupTask;
 class GfxRenderer;
 class MappedInputManager;
 
@@ -18,6 +17,8 @@ class MappedInputManager;
 // alt-form prompt, not-found popup).  The calling activity delegates input and
 // render to this class whenever isActive() returns true.
 class DictionaryLookupController {
+  friend class DictLookupTask;
+
  public:
   enum class LookupState { Idle, LookingUp, AltFormPrompt, NotFound };
   enum class LookupEvent { None, FoundDefinition, NotFoundDismissedBack, NotFoundDismissedDone, Cancelled };
@@ -43,9 +44,11 @@ class DictionaryLookupController {
 
   DictionaryLookupController(GfxRenderer& renderer, MappedInputManager& mappedInput, Activity& owner,
                              std::string cachePath = "");
+  ~DictionaryLookupController();
 
   // Start a lookup.  Transitions Idle → LookingUp, spawns background task.
-  void startLookup(const std::string& word);
+  // If recordHistory is true (default), adds the word to lookup history on success.
+  void startLookup(const std::string& word, bool recordHistory = true);
 
   // Like startLookup but marks the result as Suggestion (word came from fuzzy suggestions list).
   void startLookupAsSuggestion(const std::string& word);
@@ -80,6 +83,10 @@ class DictionaryLookupController {
   // (caller should return from loop). Cleans the phrase and starts lookup or shows popup.
   bool handleMultiSelect(WordSelectNavigator& navigator);
 
+  // Handle single-word confirm lookup from the navigator. Returns true if input was consumed
+  // (caller should return from loop). Gets the selected word and starts lookup or shows popup.
+  bool handleConfirmLookup(const WordSelectNavigator& navigator);
+
   const std::string& getLookupWord() const { return lookupWord; }
   const std::string& getFoundWord() const { return foundWord; }
   const DictLocation& getFoundLocation() const { return foundLocation; }
@@ -94,6 +101,7 @@ class DictionaryLookupController {
   LookupState state = LookupState::Idle;
   FoundStatus foundStatus = FoundStatus::Direct;
   bool nextIsSuggestion = false;
+  bool recordHistory_ = true;
 
   std::string lookupWord;
   std::string foundWord;
@@ -105,11 +113,10 @@ class DictionaryLookupController {
   volatile bool lookupCancelled = false;
   volatile bool lookupCancelRequested = false;
 
-  TaskHandle_t taskHandle = nullptr;
+  std::unique_ptr<DictLookupTask> task;
 
   void runLookup();
   void handleLookupFailed();
-  static void taskEntry(void* param);
   static void progressCallback(void* ctx, int percent);
   static bool cancelCallback(void* ctx);
 };

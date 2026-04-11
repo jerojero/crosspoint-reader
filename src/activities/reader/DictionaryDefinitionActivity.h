@@ -8,6 +8,7 @@
 
 #include "../Activity.h"
 #include "util/DictionaryLookupController.h"
+#include "util/IpaUtils.h"
 #include "util/WordSelectNavigator.h"
 
 class DictionaryDefinitionActivity final : public Activity {
@@ -79,4 +80,7 @@ class DictionaryDefinitionActivity final : public Activity {
   void wrapHtml();
   void wrapPlain();
   void extractWordsFromLayout();
+  int getMixedWidth(std::vector<IpaTextSpan>& ipaRuns, const char* text, EpdFontFamily::Style style);
+  bool handleLongPressExitAll(bool enabled);
+  int getLineHeight() const;
 };

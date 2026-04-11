@@ -17,8 +17,8 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/Dictionary.h"
+#include "util/DictionaryActivityUtils.h"
 #include "util/IpaUtils.h"
-#include "util/LookupHistory.h"
 
 static constexpr char kBullet[] = "- ";
 
@@ -31,6 +31,11 @@ void DictionaryDefinitionActivity::onEnter() {
 void DictionaryDefinitionActivity::onExit() {
   controller.onExit();
   Activity::onExit();
+}
+
+int DictionaryDefinitionActivity::getLineHeight() const {
+  return static_cast<int>(renderer.getLineHeight(SETTINGS.getDefinitionFontId()) *
+                          SETTINGS.getDefinitionLineCompression());
 }
 
 // ---------------------------------------------------------------------------
@@ -56,12 +61,10 @@ void DictionaryDefinitionActivity::wrapText() {
   rightPadding = (isLandscapeCcw ? hintGutterWidth : 0) + sidePadding;
   bodyStartY = hintGutterHeight + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
 
-  const int lineHeight = static_cast<int>(renderer.getLineHeight(SETTINGS.getDefinitionFontId()) *
-                                          SETTINGS.getDefinitionLineCompression());
   const int topArea = hintGutterHeight + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
   const int bottomArea = metrics.buttonHintsHeight + metrics.verticalSpacing;
 
-  linesPerPage = (renderer.getScreenHeight() - topArea - bottomArea) / lineHeight;
+  linesPerPage = (renderer.getScreenHeight() - topArea - bottomArea) / getLineHeight();
   if (linesPerPage < 1) linesPerPage = 1;
 
   // Choose rendering path based on dictionary content type
@@ -74,6 +77,20 @@ void DictionaryDefinitionActivity::wrapText() {
 
   totalPages = (static_cast<int>(layoutLines.size()) + linesPerPage - 1) / linesPerPage;
   if (totalPages < 1) totalPages = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Shared helper: measure text width accounting for mixed IPA/non-IPA runs
+// ---------------------------------------------------------------------------
+
+int DictionaryDefinitionActivity::getMixedWidth(std::vector<IpaTextSpan>& ipaRuns, const char* text,
+                                                EpdFontFamily::Style style) {
+  ipaRuns.clear();
+  splitIpaRuns(text, ipaRuns);
+  return std::accumulate(ipaRuns.begin(), ipaRuns.end(), 0, [&](int sum, const IpaTextSpan& run) {
+    return sum +
+           renderer.getTextWidth(run.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId(), run.text.c_str(), style);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -121,16 +138,6 @@ void DictionaryDefinitionActivity::wrapHtml() {
     currentX += width;
   };
 
-  // Measure and append a string that may contain mixed IPA/non-IPA runs.
-  auto getMixedWidth = [&](const char* text, EpdFontFamily::Style style) -> int {
-    ipaRuns.clear();
-    splitIpaRuns(text, ipaRuns);
-    return std::accumulate(ipaRuns.begin(), ipaRuns.end(), 0, [&](int sum, const IpaTextSpan& run) {
-      return sum +
-             renderer.getTextWidth(run.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId(), run.text.c_str(), style);
-    });
-  };
-
   auto appendMixed = [&](const char* text, EpdFontFamily::Style style) {
     ipaRuns.clear();
     splitIpaRuns(text, ipaRuns);
@@ -147,23 +154,8 @@ void DictionaryDefinitionActivity::wrapHtml() {
     int pendingWidth = 0;
     uint32_t cp;
     while ((cp = utf8NextCodepoint(&bp))) {
-      char buf[5] = {};
-      if (cp < 0x80) {
-        buf[0] = static_cast<char>(cp);
-      } else if (cp < 0x800) {
-        buf[0] = static_cast<char>(0xC0 | (cp >> 6));
-        buf[1] = static_cast<char>(0x80 | (cp & 0x3F));
-      } else if (cp < 0x10000) {
-        buf[0] = static_cast<char>(0xE0 | (cp >> 12));
-        buf[1] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        buf[2] = static_cast<char>(0x80 | (cp & 0x3F));
-      } else {
-        buf[0] = static_cast<char>(0xF0 | (cp >> 18));
-        buf[1] = static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-        buf[2] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        buf[3] = static_cast<char>(0x80 | (cp & 0x3F));
-      }
-      const int cpLen = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      char buf[4];
+      const int cpLen = utf8EncodeCodepoint(cp, buf);
       std::string cpStr(buf, cpLen);
       const int fontId = isIpaCodepoint(cp) ? IPA_FONT_ID : SETTINGS.getDefinitionFontId();
       const int cpWidth = renderer.getTextWidth(fontId, cpStr.c_str(), style);
@@ -202,7 +194,7 @@ void DictionaryDefinitionActivity::wrapHtml() {
       startLine(span.indentLevel, span.isListItem);
     }
 
-    const int spanWidth = getMixedWidth(span.text, style);
+    const int spanWidth = getMixedWidth(ipaRuns, span.text, style);
     if (currentX + spanWidth <= maxWidth) {
       // Fast path: entire span fits on the current line.
       appendMixed(span.text, style);
@@ -223,13 +215,13 @@ void DictionaryDefinitionActivity::wrapHtml() {
 
         bool lineIsEmpty = currentLine.segments.empty();
         std::string candidate = (!lineIsEmpty && hadSpace) ? " " + tok : tok;
-        int candidateWidth = getMixedWidth(candidate.c_str(), style);
+        int candidateWidth = getMixedWidth(ipaRuns, candidate.c_str(), style);
 
         if (currentX + candidateWidth > maxWidth && !lineIsEmpty) {
           flushLine();
           startLine(span.indentLevel, false);
           candidate = tok;
-          candidateWidth = getMixedWidth(tok.c_str(), style);
+          candidateWidth = getMixedWidth(ipaRuns, tok.c_str(), style);
         }
 
         if (currentX + candidateWidth > maxWidth) {
@@ -259,14 +251,6 @@ void DictionaryDefinitionActivity::wrapPlain() {
   std::string currentLineText;
   int currentLineWidth = 0;
 
-  auto getMixedWidthPlain = [&](const std::string& text) -> int {
-    ipaRuns.clear();
-    splitIpaRuns(text.c_str(), ipaRuns);
-    return std::accumulate(ipaRuns.begin(), ipaRuns.end(), 0, [&](int sum, const IpaTextSpan& run) {
-      return sum + renderer.getTextWidth(run.isIpa ? IPA_FONT_ID : SETTINGS.getDefinitionFontId(), run.text.c_str());
-    });
-  };
-
   auto flushLine = [&]() {
     if (currentLineText.empty()) return;
     LayoutLine line;
@@ -282,7 +266,7 @@ void DictionaryDefinitionActivity::wrapPlain() {
 
   auto tryAppendWord = [&]() {
     if (currentWord.empty()) return;
-    const int wordWidth = getMixedWidthPlain(currentWord);
+    const int wordWidth = getMixedWidth(ipaRuns, currentWord.c_str(), EpdFontFamily::REGULAR);
     if (currentLineText.empty()) {
       currentLineText = currentWord;
       currentLineWidth = wordWidth;
@@ -339,8 +323,6 @@ void DictionaryDefinitionActivity::wrapPlain() {
 // ---------------------------------------------------------------------------
 
 void DictionaryDefinitionActivity::extractWordsFromLayout() {
-  const int lineHeight = static_cast<int>(renderer.getLineHeight(SETTINGS.getDefinitionFontId()) *
-                                          SETTINGS.getDefinitionLineCompression());
   const int indentStep = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), "   ");
 
   std::vector<WordSelectNavigator::WordInfo> words;
@@ -351,6 +333,7 @@ void DictionaryDefinitionActivity::extractWordsFromLayout() {
   textPool.reserve(512);
 
   const int startLineIdx = currentPage * linesPerPage;
+  const int lineHeight = getLineHeight();  // cached for loop
   for (int i = 0; i < linesPerPage && (startLineIdx + i) < static_cast<int>(layoutLines.size()); i++) {
     const LayoutLine& line = layoutLines[startLineIdx + i];
     const int16_t lineY = static_cast<int16_t>(bodyStartY + i * lineHeight);
@@ -408,14 +391,22 @@ void DictionaryDefinitionActivity::extractWordsFromLayout() {
 // Input loop
 // ---------------------------------------------------------------------------
 
+bool DictionaryDefinitionActivity::handleLongPressExitAll(bool enabled) {
+  if (enabled && mappedInput.isPressed(MappedInputManager::Button::Back) &&
+      mappedInput.getHeldTime() >= Dictionary::LONG_PRESS_MS) {
+    setResult(ActivityResult{});
+    finish();
+    return true;
+  }
+  return false;
+}
+
 void DictionaryDefinitionActivity::loop() {
   // --- Controller active (LookingUp / AltFormPrompt / NotFound) ---
   if (controller.isActive()) {
     switch (controller.handleInput()) {
       case DictionaryLookupController::LookupEvent::FoundDefinition:
-        if (!cachePath.empty() && !chainBackNavInProgress) {
-          LookupHistory::addWord(cachePath, controller.getLookupWord(),
-                                 DictionaryLookupController::toHistStatus(controller.getFoundStatus()));
+        if (!chainBackNavInProgress) {
           chainWords.push_back(headword);
         }
         chainBackNavInProgress = false;
@@ -453,20 +444,9 @@ void DictionaryDefinitionActivity::loop() {
     if (controller.handleMultiSelect(navigator)) return;
 
     if (!navigator.isMultiSelecting()) {
-      if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-        const auto* sel = navigator.getSelected();
-        if (!sel) return;
-        controller.lookupOrPopup(navigator.getLookup(*sel));
-        return;
-      }
+      if (controller.handleConfirmLookup(navigator)) return;
 
-      // Long press Back: exit-all (fire at threshold).
-      if (mappedInput.isPressed(MappedInputManager::Button::Back) &&
-          mappedInput.getHeldTime() >= Dictionary::LONG_PRESS_MS) {
-        setResult(ActivityResult{});
-        finish();
-        return;
-      }
+      if (handleLongPressExitAll(true)) return;
 
       // Short press Back: exit word-select mode.
       if (mappedInput.wasReleased(MappedInputManager::Button::Back) &&
@@ -503,21 +483,12 @@ void DictionaryDefinitionActivity::loop() {
         requestUpdate();
       }
     } else {
-      ActivityResult r;
-      r.isCancelled = true;
-      setResult(std::move(r));
-      finish();
+      DictUtils::cancelAndFinish(*this);
     }
     return;
   }
 
-  // Long press Back: exit-all (fire at threshold, only when lookup button shown).
-  if (showLookupButton && mappedInput.isPressed(MappedInputManager::Button::Back) &&
-      mappedInput.getHeldTime() >= Dictionary::LONG_PRESS_MS) {
-    setResult(ActivityResult{});  // Done: isCancelled=false — exit all the way
-    finish();
-    return;
-  }
+  if (handleLongPressExitAll(showLookupButton)) return;
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) &&
       (!showLookupButton || mappedInput.getHeldTime() < Dictionary::LONG_PRESS_MS)) {
@@ -525,13 +496,10 @@ void DictionaryDefinitionActivity::loop() {
       std::string prevWord = chainWords.back();
       chainWords.pop_back();
       chainBackNavInProgress = true;
-      controller.startLookup(prevWord);
+      controller.startLookup(prevWord, false);
       return;
     }
-    ActivityResult r;
-    r.isCancelled = true;
-    setResult(std::move(r));
-    finish();
+    DictUtils::cancelAndFinish(*this);
     return;
   }
 }
@@ -545,8 +513,6 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   if (controller.render()) return;
 
   const auto metrics = UITheme::getInstance().getMetrics();
-  const int lineHeight = static_cast<int>(renderer.getLineHeight(SETTINGS.getDefinitionFontId()) *
-                                          SETTINGS.getDefinitionLineCompression());
   const int indentStep = renderer.getTextWidth(SETTINGS.getDefinitionFontId(), "   ");
 
   // Header
@@ -557,6 +523,7 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
 
   // Body: draw layout lines for the current page (BW pass)
   const int startLine = currentPage * linesPerPage;
+  const int lineHeight = getLineHeight();  // cached for loop + renderHighlight
   auto renderBody = [&]() {
     for (int i = 0; i < linesPerPage && (startLine + i) < static_cast<int>(layoutLines.size()); i++) {
       const LayoutLine& line = layoutLines[startLine + i];

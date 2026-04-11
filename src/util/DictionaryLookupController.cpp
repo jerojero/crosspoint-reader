@@ -8,6 +8,7 @@
 
 #include "../activities/Activity.h"
 #include "../activities/reader/DictionarySuggestionsActivity.h"
+#include "DictLookupTask.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -17,7 +18,9 @@ DictionaryLookupController::DictionaryLookupController(GfxRenderer& renderer, Ma
                                                        Activity& owner, std::string cachePath)
     : renderer(renderer), mappedInput(mappedInput), owner(owner), cachePath(std::move(cachePath)) {}
 
-void DictionaryLookupController::startLookup(const std::string& word) {
+DictionaryLookupController::~DictionaryLookupController() = default;
+
+void DictionaryLookupController::startLookup(const std::string& word, bool recordHistory) {
   lookupWord = word;
   foundWord.clear();
   foundLocation = DictLocation{};
@@ -25,9 +28,11 @@ void DictionaryLookupController::startLookup(const std::string& word) {
   lookupDone = false;
   lookupCancelled = false;
   lookupCancelRequested = false;
+  recordHistory_ = recordHistory;
   state = LookupState::LookingUp;
   owner.requestUpdateAndWait();
-  xTaskCreate(taskEntry, "DictLookup", 4096, this, 1, &taskHandle);
+  task = std::make_unique<DictLookupTask>(*this);
+  task->start("DictLookup", 4096, 1);
 }
 
 void DictionaryLookupController::startLookupAsSuggestion(const std::string& word) {
@@ -41,9 +46,10 @@ void DictionaryLookupController::setNotFound() {
 }
 
 void DictionaryLookupController::onExit() {
-  if (taskHandle != nullptr) {
-    vTaskDelete(taskHandle);
-    taskHandle = nullptr;
+  if (task) {
+    task->stop();
+    task->wait();
+    task.reset();
   }
 }
 
@@ -51,7 +57,7 @@ DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput(
   if (state == LookupState::LookingUp) {
     if (lookupDone) {
       state = LookupState::Idle;
-      taskHandle = nullptr;
+      task.reset();
 
       if (lookupCancelled) {
         nextIsSuggestion = false;
@@ -62,6 +68,9 @@ DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput(
         foundWord = lookupWord;
         foundStatus = nextIsSuggestion ? FoundStatus::Suggestion : FoundStatus::Direct;
         nextIsSuggestion = false;
+        if (recordHistory_ && !cachePath.empty()) {
+          LookupHistory::addWord(cachePath, lookupWord, toHistStatus(foundStatus));
+        }
         return LookupEvent::FoundDefinition;
       }
 
@@ -74,6 +83,9 @@ DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput(
           foundLocation = std::move(loc);
           foundStatus = nextIsSuggestion ? FoundStatus::Suggestion : FoundStatus::Stem;
           nextIsSuggestion = false;
+          if (recordHistory_ && !cachePath.empty()) {
+            LookupHistory::addWord(cachePath, lookupWord, toHistStatus(foundStatus));
+          }
           return LookupEvent::FoundDefinition;
         }
       }
@@ -108,6 +120,9 @@ DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput(
           foundLocation = std::move(loc);
           foundStatus = nextIsSuggestion ? FoundStatus::Suggestion : FoundStatus::AltForm;
           nextIsSuggestion = false;
+          if (recordHistory_ && !cachePath.empty()) {
+            LookupHistory::addWord(cachePath, lookupWord, toHistStatus(foundStatus));
+          }
           return LookupEvent::FoundDefinition;
         }
       }
@@ -193,6 +208,14 @@ bool DictionaryLookupController::handleMultiSelect(WordSelectNavigator& navigato
   }
 }
 
+bool DictionaryLookupController::handleConfirmLookup(const WordSelectNavigator& navigator) {
+  if (!mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return false;
+  const auto* sel = navigator.getSelected();
+  if (!sel) return true;  // consumed input even if nothing selected
+  lookupOrPopup(navigator.getLookup(*sel));
+  return true;
+}
+
 void DictionaryLookupController::lookupOrPopup(const std::string& rawWord) {
   std::string cleaned = Dictionary::cleanWord(rawWord);
   if (cleaned.empty()) {
@@ -232,13 +255,6 @@ void DictionaryLookupController::handleLookupFailed() {
   }
   nextIsSuggestion = false;
   setNotFound();
-}
-
-void DictionaryLookupController::taskEntry(void* param) {
-  DictionaryLookupController* self = static_cast<DictionaryLookupController*>(param);
-  self->runLookup();
-  self->taskHandle = nullptr;
-  vTaskDelete(nullptr);
 }
 
 void DictionaryLookupController::progressCallback(void* ctx, int percent) {
